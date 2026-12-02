@@ -89,7 +89,7 @@ jobs:
           rm -rf dist-release
           mkdir -p dist-release
 
-          dmg_src="build/darwin-universal/Boku ${VERSION}.dmg"
+          dmg_src="build/darwin-universal/boku-${VERSION}.dmg"
           tar_src="build/darwin-universal/boku-${VERSION}-darwin-universal.tar.gz"
           manifest_src="build/darwin-universal/update-darwin-universal.json"
 
@@ -154,7 +154,7 @@ jobs:
           rm -rf dist-release
           mkdir -p dist-release
 
-          setup_src="build/windows-amd64/Boku Setup ${VERSION} amd64.exe"
+          setup_src="build/windows-amd64/boku-setup-${VERSION}-amd64.exe"
           tar_src="build/windows-amd64/boku-${VERSION}-windows-amd64.tar.gz"
           manifest_src="build/windows-amd64/update-windows-amd64.json"
 
