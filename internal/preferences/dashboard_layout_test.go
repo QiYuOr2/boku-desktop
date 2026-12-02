@@ -74,11 +74,33 @@ func TestDashboardLayoutResizeValidatesMultiplesAndClampsBounds(t *testing.T) {
 		DashboardBlockAnime,
 	}
 
-	// 将右侧的 anime 从 3×3 扩宽为 6×3，列必须自动吸附回 0 且与其它卡片不重叠。
-	layout.Resize(DashboardBlockAnime, 6, 3, available)
+	// 将右侧的 anime 从 3×3 调高为 3×6，保留在合法 3 列上限内。
+	layout.Resize(DashboardBlockAnime, 3, 6, available)
 	anime, _ := layout.Item(DashboardBlockAnime)
-	if anime.Col != 0 || anime.ColSpan != 6 || anime.RowSpan != 3 {
-		t.Fatalf("anime after resize = %+v, want col=0 6×3", anime)
+	if anime.Col != 3 || anime.ColSpan != 3 || anime.RowSpan != 6 {
+		t.Fatalf("anime after resize = %+v, want col=3 3×6", anime)
+	}
+
+	// anime / clipboard / bilibili 宽度上限为 3 列，超宽尺寸（4×3 / 6×3）回退到默认 3×3。
+	layout.Resize(DashboardBlockAnime, 6, 3, available)
+	if got, _ := layout.Item(DashboardBlockAnime); got.ColSpan != 3 || got.RowSpan != 3 {
+		t.Fatalf("anime 6×3 should clamp to default 3×3, got %+v", got)
+	}
+	layout.Resize(DashboardBlockClipboard, 4, 3, available)
+	if got, _ := layout.Item(DashboardBlockClipboard); got.ColSpan != 3 || got.RowSpan != 3 {
+		t.Fatalf("clipboard 4×3 should clamp to default 3×3, got %+v", got)
+	}
+	layout.Resize(DashboardBlockBilibili, 6, 3, available)
+	if got, _ := layout.Item(DashboardBlockBilibili); got.ColSpan != 3 || got.RowSpan != 3 {
+		t.Fatalf("bilibili 6×3 should clamp to default 3×3, got %+v", got)
+	}
+
+	// 右侧的 codex 从 col=2 扩宽到 4×2 时仍应保持在 6 列边界内；放到 col=4 后扩宽到 4×2 必须左移到 col=2。
+	layout.Place(DashboardBlockCodex, 4, 0, available)
+	layout.Resize(DashboardBlockCodex, 4, 2, available)
+	codex, _ := layout.Item(DashboardBlockCodex)
+	if codex.Col != 2 || codex.ColSpan != 4 || codex.RowSpan != 2 {
+		t.Fatalf("codex after resize = %+v, want col=2 4×2", codex)
 	}
 
 	// 非法倍数尺寸（如 5×5）自动回退到模块默认尺寸 2×2。

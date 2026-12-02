@@ -25,6 +25,7 @@ func (s *State) openDiarySettings() {
 	if s.diaryUI != nil {
 		s.diaryUI.ReloadSyncSettings()
 	}
+	s.settingsInstant = true
 	s.openSettingsSection(sectionDiary)
 }
 

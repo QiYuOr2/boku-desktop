@@ -19,7 +19,7 @@ func (s *ViewModel) QuickView(c *ui.Context, design presentation.ReadingDesign) 
 	})
 }
 
-// Content 绘制无外框的关注 UP 列表，供主窗口看板套入 SurfaceCard 复用。
+// Content 绘制无外框的关注 UP 列表，供托盘悬浮窗复用。
 func (s *ViewModel) Content(c *ui.Context, design presentation.ReadingDesign) {
 	s.design = design
 	if s.service == nil || !s.service.Enabled() {
@@ -31,31 +31,69 @@ func (s *ViewModel) Content(c *ui.Context, design presentation.ReadingDesign) {
 	}
 	items, _, loading, err := s.service.View()
 	ui.Column(c).FillWidth().Gap(float32(7)).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-				s.design.QuickTile(c, s.design.Mark, presentation.BilibiliAccent.Tile, presentation.BilibiliAccent.TileInk)
-				ui.Text(c, "关注的 UP").FontSize(s.design.SizeQuickName).FontWeight(600).TextColor(s.design.PanelInk).SingleLine()
-				ui.Box(c).Background(presentation.BilibiliAccent.Tint).Radius(float32(10)).Padding(float32(2), float32(6)).Children(func() {
-					ui.Text(c, fmt.Sprint(len(uids))).FontSize(s.design.SizeQuickTiny).FontWeight(600).TextColor(presentation.BilibiliAccent.Ink).SingleLine()
-				})
+		s.renderHeader(c, len(uids), len(items), loading, err)
+		s.renderBody(c, uids, items, err)
+	})
+}
+
+// ContentHeader 绘制主窗口看板 UP 主卡片的固定标题行，避免随列表一起滚动。
+func (s *ViewModel) ContentHeader(c *ui.Context, design presentation.ReadingDesign) {
+	s.design = design
+	if s.service == nil || !s.service.Enabled() {
+		return
+	}
+	uids := s.service.UIDs()
+	if len(uids) == 0 {
+		return
+	}
+	items, _, loading, err := s.service.View()
+	s.renderHeader(c, len(uids), len(items), loading, err)
+}
+
+// ContentList 绘制主窗口看板 UP 主卡片的可滚动主体（错误提示与 UP 主行），不含标题行。
+func (s *ViewModel) ContentList(c *ui.Context, design presentation.ReadingDesign) {
+	s.design = design
+	if s.service == nil || !s.service.Enabled() {
+		return
+	}
+	uids := s.service.UIDs()
+	if len(uids) == 0 {
+		return
+	}
+	items, _, _, err := s.service.View()
+	ui.Column(c).FillWidth().Gap(float32(7)).Children(func() {
+		s.renderBody(c, uids, items, err)
+	})
+}
+
+func (s *ViewModel) renderHeader(c *ui.Context, uidCount, itemCount int, loading bool, err error) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+			s.design.QuickTile(c, s.design.Mark, presentation.BilibiliAccent.Tile, presentation.BilibiliAccent.TileInk)
+			ui.Text(c, "关注的 UP").FontSize(s.design.SizeQuickName).FontWeight(600).TextColor(s.design.PanelInk).SingleLine()
+			ui.Box(c).Background(presentation.BilibiliAccent.Tint).Radius(float32(10)).Padding(float32(2), float32(6)).Children(func() {
+				ui.Text(c, fmt.Sprint(uidCount)).FontSize(s.design.SizeQuickTiny).FontWeight(600).TextColor(presentation.BilibiliAccent.Ink).SingleLine()
 			})
-			ui.Spacer(c)
-			if button := s.design.RefreshButton(c, loading, err != nil && len(items) > 0); button.Clicked() && !loading {
-				s.RefreshAsync(true)
-			}
 		})
-		if err != nil {
-			s.design.Notice(c, true, s.design.FriendlyError(err))
-		}
-		for _, item := range items {
-			s.bilibiliRow(c, item)
-		}
-		if len(items) == 0 {
-			for _, uid := range uids {
-				s.bilibiliPlaceholderRow(c, uid)
-			}
+		ui.Spacer(c)
+		if button := s.design.RefreshButton(c, loading, err != nil && itemCount > 0); button.Clicked() && !loading {
+			s.RefreshAsync(true)
 		}
 	})
+}
+
+func (s *ViewModel) renderBody(c *ui.Context, uids []int64, items []domain.FollowedUpdate, err error) {
+	if err != nil {
+		s.design.Notice(c, true, s.design.FriendlyError(err))
+	}
+	for _, item := range items {
+		s.bilibiliRow(c, item)
+	}
+	if len(items) == 0 {
+		for _, uid := range uids {
+			s.bilibiliPlaceholderRow(c, uid)
+		}
+	}
 }
 
 func (s *ViewModel) bilibiliPlaceholderRow(c *ui.Context, uid int64) {
