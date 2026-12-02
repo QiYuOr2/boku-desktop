@@ -7,13 +7,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"boku/internal/domain"
+	"boku/internal/presentation"
 )
 
 const (
 	flashCaptureWidth  = 420
 	flashCaptureHeight = 148
-	flashHistoryWidth  = 420
-	flashHistoryHeight = 640
 )
 
 func (s *State) flashSection(c *ui.Context, head *ui.Handle) {
@@ -26,11 +25,6 @@ func (s *State) flashCaptureView(c *ui.Context) {
 	s.flashUI.CaptureView(c)
 }
 
-func (s *State) flashHistoryView(c *ui.Context) {
-	s.useDesign(c)
-	s.flashUI.HistoryView(c)
-}
-
 func (s *State) openFlashCapture() {
 	if s.flashUI == nil {
 		return
@@ -38,7 +32,7 @@ func (s *State) openFlashCapture() {
 	s.flashUI.PrepareCapture()
 	if s.flashCapture == nil {
 		window := mygo.NewWindow(mygo.WindowOptions{
-			Title:         "闪念",
+			Title:         "便签",
 			Width:         flashCaptureWidth,
 			Height:        flashCaptureHeight,
 			MinWidth:      320,
@@ -77,28 +71,7 @@ func (s *State) openFlashHistory() {
 	if s.flashUI == nil {
 		return
 	}
-	s.flashUI.Reload()
-	s.syncActivationPolicy()
-	if s.flashHistory == nil {
-		window := mygo.NewWindow(mygo.WindowOptions{
-			Title:     "闪念历史",
-			Width:     flashHistoryWidth,
-			Height:    flashHistoryHeight,
-			MinWidth:  340,
-			MinHeight: 320,
-			Content:   ui.View(s.flashHistoryView),
-		})
-		s.flashHistory = window
-		s.syncActivationPolicy()
-		window.OnClosed(func() {
-			if s.flashHistory == window {
-				s.flashHistory = nil
-				s.syncActivationPolicy()
-			}
-		})
-	}
-	s.flashHistory.Show()
-	s.flashHistory.Focus()
+	s.openMainPage(presentation.PageFlash)
 }
 
 func (s *State) copyFlashText(text string) {

@@ -114,7 +114,7 @@ func (s *Service) SearchEntries(query string, limit int) ([]Entry, error) {
 func (s *Service) DayCounts() (map[DateKey]int, error) { return s.store.DayCounts() }
 
 func (s *Service) Save(entry Entry, uploads []AttachmentUpload, removedAttachmentIDs map[string]bool) (Entry, error) {
-	return s.store.Save(entry, uploads, removedAttachmentIDs, s.now())
+	return s.store.Save(entry, uploads, removedAttachmentIDs, s.now().Local())
 }
 
 func (s *Service) Delete(id string) error {
@@ -159,12 +159,16 @@ func (s *Service) PrepareAttachmentUpload(path string) (AttachmentUpload, error)
 		return AttachmentUpload{}, err
 	}
 	orig := filepath.Base(path)
+	width, height, metadata := ExtractImageInfo(data)
 	return AttachmentUpload{
 		ID:           id,
 		Filename:     id + "." + ext,
 		Data:         data,
 		OriginalName: &orig,
+		Width:        width,
+		Height:       height,
 		AddedAt:      s.now().UTC(),
+		Metadata:     metadata,
 	}, nil
 }
 

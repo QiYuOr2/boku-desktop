@@ -63,7 +63,7 @@ func (s *State) CaptureView(c *ui.Context) {
 				AlignItems(ui.Center).
 				Gap(float32(8)).
 				Children(func() {
-					ui.Text(c, "闪念").
+					ui.Text(c, "便签").
 						FontSize(float32(presentation.SizeCardFoot)).
 						TextColor(presentation.ColorFooterInk).
 						SingleLine()
@@ -102,23 +102,22 @@ func smallPrimary(c *ui.Context, label string) ui.Element {
 	return b
 }
 
-// HistoryView 是闪念列表，底部是写下一则的输入框。
-// Command+Enter（在两者不同的平台上用 Ctrl+Enter）保存。快捷键属于窗口，
-// 所以焦点在列表上时仍能保存。
-func (s *State) HistoryView(c *ui.Context) {
+// PageView 是可嵌入统一主窗口的闪念页（不调用 c.Root()）：
+// 顶部搜索条与底部输入框收敛在页面容器内，Command/Ctrl+Enter 保存。
+func (s *State) PageView(c *ui.Context) {
 	c.OnShortcut(ui.Cmd, ui.KeyEnter, s.commit)
 	if ui.Cmd != ui.Ctrl {
 		c.OnShortcut(ui.Ctrl, ui.KeyEnter, s.commit)
 	}
 	c.OnShortcut(0, ui.KeyEscape, s.escape)
-	presentation.WindowFrame(c).Children(func() {
+	ui.Box(c).Fill().Background(presentation.ColorCanvas).Children(func() {
 		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(float32(62), 0, float32(148), 0).Children(func() {
+			ui.Column(c).FillWidth().Padding(float32(68), 0, float32(156), 0).Children(func() {
 				if s.loadErr != nil {
 					presentation.Inset(c, func() {
-						message := "无法读取闪念。"
+						message := "无法读取便签。"
 						if errors.Is(s.loadErr, flash.ErrUnreadable) {
-							message = "无法读取闪念，原文件未被覆盖。"
+							message = "无法读取便签，原文件未被覆盖。"
 						}
 						presentation.Notice(c, presentation.NoteWarning, message)
 					})
@@ -126,21 +125,24 @@ func (s *State) HistoryView(c *ui.Context) {
 				}
 				entries := s.visible()
 				if len(entries) == 0 {
-					presentation.Inset(c, func() {
-						message := "还没有闪念。"
+					presentation.EmptyState(c, func() string {
 						if strings.TrimSpace(s.query) != "" {
-							message = "没有匹配的闪念。"
+							return "没有匹配的便签"
 						}
-						ui.Text(c, message).FontSize(presentation.SizeBody).TextColor(presentation.ColorTextMuted)
-					})
+						return "还没有便签"
+					}(), "", nil)
 					return
 				}
-				for index, entry := range entries {
-					if index > 0 {
-						presentation.RowDivider(c)
-					}
-					s.historyRow(c, entry)
-				}
+				presentation.Inset(c, func() {
+					presentation.SettingsPanel(c, func() {
+						for index, entry := range entries {
+							if index > 0 {
+								presentation.SettingsDivider(c)
+							}
+							s.historyRow(c, entry)
+						}
+					})
+				})
 			})
 		})
 		if s.loadErr == nil {
@@ -151,9 +153,9 @@ func (s *State) HistoryView(c *ui.Context) {
 }
 
 func (s *State) searchCard(c *ui.Context) {
-	fieldCard(c).Absolute().Top(float32(10)).Left(presentation.PageEdge).Right(presentation.PageEdge).Children(func() {
+	fieldCard(c).Absolute().Top(float32(14)).Left(presentation.PageEdge).Right(presentation.PageEdge).Children(func() {
 		ui.TextInput(c, &s.query).
-			Placeholder("搜索").
+			Placeholder("搜索便签").
 			SingleLine().
 			FillWidth().
 			Height(float32(presentation.HeightControl)).
@@ -264,26 +266,20 @@ func fieldCard(c *ui.Context) ui.Element {
 		Radius(presentation.RadiusField)
 }
 
-// composerChrome 给出输入框相对窗口的内缩与圆角半径。macOS 的窗口圆角为 16；
-// 圆角若与窗口同圆心才自然衔接，取 8 的内缩配 8 的圆角。
+// composerChrome 给出输入框相对嵌入页面容器的内缩与圆角半径，不再假设直接贴靠独立窗口四角。
 func composerChrome() (inset, radius float32) {
-	if runtime.GOOS != "darwin" {
-		return presentation.PageEdge, presentation.RadiusField
-	}
-	const windowRadius float32 = 16
-	const insetFromWindow float32 = 8
-	return insetFromWindow, windowRadius - insetFromWindow
+	return presentation.PageEdge, presentation.RadiusPanel
 }
 
 // SettingsView 是设置页上的快捷键行。
 func (s *State) SettingsView(c *ui.Context, head *ui.Handle) {
 	presentation.Inset(c, func() {
 		presentation.Stacked(c, presentation.GroupGap, func() {
-			presentation.SectionHead(c, head, s.mark, presentation.ColorTextMuted, "闪念", "")
+			presentation.SectionHead(c, head, s.mark, presentation.ColorTextMuted, "便签", "")
 			presentation.SettingsPanel(c, func() {
 				presentation.SettingsRow(c, func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(presentation.GroupGap).Children(func() {
-						ui.Text(c, "记一条闪念").FontSize(presentation.SizeBody).FontWeight(500).TextColor(presentation.ColorText).SingleLine().Grow(1)
+						ui.Text(c, "记一条便签").FontSize(presentation.SizeBody).FontWeight(500).TextColor(presentation.ColorText).SingleLine().Grow(1)
 						s.shortcutButton(c)
 					})
 					if s.recording {

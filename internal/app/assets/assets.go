@@ -101,6 +101,8 @@ var (
 	infoSVG []byte
 	//go:embed layout.svg
 	layoutSVG []byte
+	//go:embed sliders.svg
+	slidersSVG []byte
 	//go:embed eye.svg
 	eyeSVG []byte
 	//go:embed eye-off.svg
@@ -237,6 +239,9 @@ func HistoryLink() []byte { return historyLinkSVG }
 
 // HistoryCode 返回内容读起来像代码的记录所用标志。
 func HistoryCode() []byte { return historyCodeSVG }
+
+// Sliders 返回看板布局调整按钮所用的调节滑块标志。
+func Sliders() []byte { return slidersSVG }
 
 // Icon 返回缩放到 size×size 像素的应用图标 PNG。
 //

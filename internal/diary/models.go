@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -32,17 +33,169 @@ var (
 
 var anyCaseUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
+// PhotoMetadata 是照片结构化拍摄元数据（在剥离原始 EXIF 前提取），
+// 字段与 Apple 端 DiaryAttachmentMetadata 和 sync-server 协议完全一致。
+type PhotoMetadata struct {
+	CapturedAt      *time.Time `json:"capturedAt,omitempty"`
+	Place           *string    `json:"place,omitempty"`
+	Latitude        *float64   `json:"latitude,omitempty"`
+	Longitude       *float64   `json:"longitude,omitempty"`
+	CameraMake      *string    `json:"cameraMake,omitempty"`
+	CameraModel     *string    `json:"cameraModel,omitempty"`
+	LensModel       *string    `json:"lensModel,omitempty"`
+	FocalLengthMm   *int       `json:"focalLengthMm,omitempty"`
+	Aperture        *float64   `json:"aperture,omitempty"`
+	ExposureSeconds *float64   `json:"exposureSeconds,omitempty"`
+	ISO             *int       `json:"iso,omitempty"`
+}
+
+func (m *PhotoMetadata) IsEmpty() bool {
+	if m == nil {
+		return true
+	}
+	return m.CapturedAt == nil &&
+		m.Place == nil &&
+		m.Latitude == nil &&
+		m.Longitude == nil &&
+		m.CameraMake == nil &&
+		m.CameraModel == nil &&
+		m.LensModel == nil &&
+		m.FocalLengthMm == nil &&
+		m.Aperture == nil &&
+		m.ExposureSeconds == nil &&
+		m.ISO == nil
+}
+
+func (m *PhotoMetadata) HasLocation() bool {
+	if m == nil {
+		return false
+	}
+	return (m.Place != nil && strings.TrimSpace(*m.Place) != "") || (m.Latitude != nil && m.Longitude != nil)
+}
+
+func (m *PhotoMetadata) Validate() error {
+	if m == nil {
+		return nil
+	}
+	if m.Place != nil && len([]rune(*m.Place)) > 120 {
+		return errors.New("place too long")
+	}
+	if m.CameraMake != nil && len([]rune(*m.CameraMake)) > 100 {
+		return errors.New("cameraMake too long")
+	}
+	if m.CameraModel != nil && len([]rune(*m.CameraModel)) > 100 {
+		return errors.New("cameraModel too long")
+	}
+	if m.LensModel != nil && len([]rune(*m.LensModel)) > 120 {
+		return errors.New("lensModel too long")
+	}
+	if (m.Latitude == nil) != (m.Longitude == nil) {
+		return errors.New("latitude and longitude must appear together")
+	}
+	if m.Latitude != nil {
+		lat, lon := *m.Latitude, *m.Longitude
+		if math.IsNaN(lat) || math.IsInf(lat, 0) || lat < -90 || lat > 90 {
+			return errors.New("latitude out of range")
+		}
+		if math.IsNaN(lon) || math.IsInf(lon, 0) || lon < -180 || lon > 180 {
+			return errors.New("longitude out of range")
+		}
+	}
+	if m.FocalLengthMm != nil && (*m.FocalLengthMm < 1 || *m.FocalLengthMm > 10000) {
+		return errors.New("focalLengthMm out of range")
+	}
+	if m.Aperture != nil && (math.IsNaN(*m.Aperture) || math.IsInf(*m.Aperture, 0) || *m.Aperture <= 0 || *m.Aperture > 256) {
+		return errors.New("aperture out of range")
+	}
+	if m.ExposureSeconds != nil && (math.IsNaN(*m.ExposureSeconds) || math.IsInf(*m.ExposureSeconds, 0) || *m.ExposureSeconds <= 0 || *m.ExposureSeconds > 86400) {
+		return errors.New("exposureSeconds out of range")
+	}
+	if m.ISO != nil && (*m.ISO < 1 || *m.ISO > 10000000) {
+		return errors.New("iso out of range")
+	}
+	return nil
+}
+
+func (m *PhotoMetadata) Normalized() *PhotoMetadata {
+	if m == nil {
+		return nil
+	}
+	copyVal := *m
+	if copyVal.CapturedAt != nil {
+		t := copyVal.CapturedAt.UTC()
+		copyVal.CapturedAt = &t
+	}
+	copyVal.Place = cleanMetaString(copyVal.Place, 120)
+	copyVal.CameraMake = cleanMetaString(copyVal.CameraMake, 100)
+	copyVal.CameraModel = cleanMetaString(copyVal.CameraModel, 100)
+	copyVal.LensModel = cleanMetaString(copyVal.LensModel, 120)
+	if copyVal.Latitude != nil && copyVal.Longitude != nil {
+		lat, lon := *copyVal.Latitude, *copyVal.Longitude
+		if math.IsNaN(lat) || math.IsInf(lat, 0) || lat < -90 || lat > 90 ||
+			math.IsNaN(lon) || math.IsInf(lon, 0) || lon < -180 || lon > 180 {
+			copyVal.Latitude = nil
+			copyVal.Longitude = nil
+		}
+	} else {
+		copyVal.Latitude = nil
+		copyVal.Longitude = nil
+	}
+	if copyVal.FocalLengthMm != nil && (*copyVal.FocalLengthMm < 1 || *copyVal.FocalLengthMm > 10000) {
+		copyVal.FocalLengthMm = nil
+	}
+	if copyVal.Aperture != nil && (math.IsNaN(*copyVal.Aperture) || math.IsInf(*copyVal.Aperture, 0) || *copyVal.Aperture <= 0 || *copyVal.Aperture > 256) {
+		copyVal.Aperture = nil
+	}
+	if copyVal.ExposureSeconds != nil && (math.IsNaN(*copyVal.ExposureSeconds) || math.IsInf(*copyVal.ExposureSeconds, 0) || *copyVal.ExposureSeconds <= 0 || *copyVal.ExposureSeconds > 86400) {
+		copyVal.ExposureSeconds = nil
+	}
+	if copyVal.ISO != nil && (*copyVal.ISO < 1 || *copyVal.ISO > 10000000) {
+		copyVal.ISO = nil
+	}
+	if copyVal.IsEmpty() {
+		return nil
+	}
+	return &copyVal
+}
+
+func (m *PhotoMetadata) ClearingLocation() *PhotoMetadata {
+	if m == nil {
+		return nil
+	}
+	copyVal := *m
+	copyVal.Place = nil
+	copyVal.Latitude = nil
+	copyVal.Longitude = nil
+	return copyVal.Normalized()
+}
+
+func cleanMetaString(raw *string, limit int) *string {
+	if raw == nil {
+		return nil
+	}
+	s := strings.TrimSpace(*raw)
+	if s == "" {
+		return nil
+	}
+	runes := []rune(s)
+	if len(runes) > limit {
+		s = string(runes[:limit])
+	}
+	return &s
+}
+
 // Attachment 是日记本地图片附件元数据，与 Apple 端字段保持一致。
 type Attachment struct {
-	ID           string    `json:"id"`
-	Filename     string    `json:"filename"`
-	OriginalName *string   `json:"originalName,omitempty"`
-	Width        *int      `json:"width,omitempty"`
-	Height       *int      `json:"height,omitempty"`
-	AddedAt      time.Time `json:"addedAt"`
-	SHA256       *string   `json:"sha256,omitempty"`
-	Size         *int64    `json:"size,omitempty"`
-	MimeType     *string   `json:"mimeType,omitempty"`
+	ID           string         `json:"id"`
+	Filename     string         `json:"filename"`
+	OriginalName *string        `json:"originalName,omitempty"`
+	Width        *int           `json:"width,omitempty"`
+	Height       *int           `json:"height,omitempty"`
+	AddedAt      time.Time      `json:"addedAt"`
+	SHA256       *string        `json:"sha256,omitempty"`
+	Size         *int64         `json:"size,omitempty"`
+	MimeType     *string        `json:"mimeType,omitempty"`
+	Metadata     *PhotoMetadata `json:"metadata,omitempty"`
 }
 
 // AttachmentUpload 携带尚未落盘的附件字节。
@@ -54,6 +207,7 @@ type AttachmentUpload struct {
 	Width        *int
 	Height       *int
 	AddedAt      time.Time
+	Metadata     *PhotoMetadata
 }
 
 func (u AttachmentUpload) Attachment() Attachment {
@@ -64,6 +218,7 @@ func (u AttachmentUpload) Attachment() Attachment {
 		Width:        u.Width,
 		Height:       u.Height,
 		AddedAt:      u.AddedAt.UTC(),
+		Metadata:     u.Metadata.Normalized(),
 	}
 }
 

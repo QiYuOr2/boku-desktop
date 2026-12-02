@@ -1,0 +1,590 @@
+package app
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/egoist/mygo/ui"
+
+	"boku/internal/preferences"
+	"boku/internal/presentation"
+)
+
+const (
+	bentoCols         = preferences.DashboardGridCols
+	bentoGap          = float32(12)
+	bentoCellHeight   = float32(64)
+	bentoDefaultWidth = float32(928)
+	bentoClipLimit    = 5
+)
+
+type dashboardCardDrag struct {
+	ID string
+}
+
+// dashboardPageView 是统一主窗口的默认「看板」页：
+// 采用 4 列固定倍数的便当式（Bento）网格布局，支持就地拖拽吸附与固定倍数尺寸切换，
+// 布局配置独立存入 dashboardLayout，不与托盘悬浮窗的 quickWindowLayout 互相干扰。
+func (s *State) dashboardPageView(c *ui.Context) {
+	available := s.availableDashboardBlocks()
+	items := s.dashboardLayout.Resolve(available)
+	hidden := s.dashboardLayout.HiddenIDs(available)
+
+	ui.Column(c).Fill().Background(presentation.ColorCanvas).Children(func() {
+		ui.Scroll(c).Fill().Children(func() {
+			ui.Row(c).FillWidth().Justify(ui.Center).Padding(float32(12), presentation.PageEdge, float32(32), presentation.PageEdge).Children(func() {
+				ui.Column(c).FillWidth().MaxWidth(float32(980)).Gap(float32(12)).Children(func() {
+					// 左侧 Rail 已高亮当前页，顶部不重复「看板」标题；常态只保留右对齐的极简图标按钮。
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(4)).Children(func() {
+						ui.Spacer(c)
+						if s.dashboardEditing {
+							if dashboardCompactAction(c, "reset", "重置", false) {
+								s.resetDashboardLayout()
+							}
+							if dashboardCompactAction(c, "done", "完成", true) {
+								s.dashboardEditing = false
+								s.dashboardDraggingID = ""
+								s.dashboardStatus = ""
+							}
+						} else {
+							if dashboardToolIcon(c, "refresh", s.refreshMark, "刷新全部") {
+								s.refreshAsync(true)
+							}
+							if dashboardToolIcon(c, "layout", s.slidersMark, "编辑布局") {
+								s.dashboardEditing = true
+								s.dashboardDraggingID = ""
+								s.dashboardStatus = ""
+							}
+						}
+					})
+
+					if s.dashboardStatus != "" {
+						presentation.Notice(c, presentation.NoteWarning, s.dashboardStatus)
+					}
+
+					if len(items) == 0 && len(hidden) == 0 {
+						presentation.SurfaceCard(c, func() {
+							presentation.EmptyState(c, "看板暂无可显示模块", "可在设置中配置数据源。", func() {
+								if presentation.DesignButton(c, "前往设置", presentation.ButtonPrimary).Clicked() {
+									s.openMainPage(presentation.PageSettings)
+								}
+							})
+						})
+						return
+					}
+
+					if len(items) > 0 || s.dashboardEditing {
+						s.dashboardBentoGrid(c, available, items)
+					}
+
+					if s.dashboardEditing && len(hidden) > 0 {
+						s.dashboardHiddenBar(c, available, hidden)
+					}
+				})
+			})
+		})
+	})
+}
+
+func (s *State) dashboardBentoGrid(c *ui.Context, available []string, items []preferences.DashboardItem) {
+	rows := preferences.DashboardTotalRows(items)
+	gridRows := rows
+	if s.dashboardEditing {
+		gridRows = rows + 2
+		if gridRows < 6 {
+			gridRows = 6
+		}
+	}
+	if gridRows <= 0 {
+		gridRows = 1
+	}
+
+	canvasW := s.dashboardGridWidth
+	if canvasW < 320 {
+		canvasW = bentoDefaultWidth
+	}
+	cellW := (canvasW - float32(bentoCols-1)*bentoGap) / float32(bentoCols)
+	canvasH := float32(gridRows)*bentoCellHeight + float32(gridRows-1)*bentoGap
+
+	c.Key("dashboard-bento-grid")
+	grid := ui.Box(c).FillWidth().Height(canvasH)
+	if bounds := grid.Bounds(); bounds.W > 320 {
+		s.dashboardGridWidth = bounds.W
+	}
+
+	anyDragging := false
+	grid.Children(func() {
+		// 编辑态底层画出 4 列固定网格底槽，明确展示可吸附单元。
+		if s.dashboardEditing {
+			for r := 0; r < gridRows; r++ {
+				for col := 0; col < bentoCols; col++ {
+					x, y, _, _ := bentoRect(col, r, 1, 1, cellW)
+					ui.Box(c).
+						Absolute().Left(x).Top(y).Size(cellW, bentoCellHeight).
+						Radius(presentation.RadiusPanel).
+						Background(presentation.ColorMuted.Alpha(0.45)).
+						Border(1, presentation.ColorBorder.Alpha(0.7))
+				}
+			}
+		}
+
+		for _, item := range items {
+			x, y, w, h := bentoRect(item.Col, item.Row, item.ColSpan, item.RowSpan, cellW)
+			if s.dashboardEditing {
+				if s.dashboardEditCard(c, item, available, x, y, w, h) {
+					anyDragging = true
+					s.dashboardDraggingID = item.ID
+				}
+			} else {
+				s.dashboardNormalCard(c, item, x, y, w, h)
+			}
+		}
+
+		// 拖拽进行中（含松手首帧）：在最上层覆盖全网格吸附接收层，
+		// 即使悬停在已有卡片上方也能精确吸附到任意单元并触发碰撞推挤。
+		if s.dashboardEditing && s.dashboardDraggingID != "" {
+			snapCol, snapRow := -1, -1
+			snapID := s.dashboardDraggingID
+			droppedID := ""
+			dropCol, dropRow := 0, 0
+
+			for r := 0; r < gridRows; r++ {
+				for col := 0; col < bentoCols; col++ {
+					c.Key(fmt.Sprintf("bento-drop-%d-%d", col, rowKey(r)))
+					x, y, _, _ := bentoRect(col, r, 1, 1, cellW)
+					slot := ui.Box(c).Absolute().Left(x).Top(y).Size(cellW, bentoCellHeight)
+					if dragged, over := ui.DragOver[dashboardCardDrag](slot); over {
+						snapCol, snapRow = col, r
+						snapID = dragged.ID
+					}
+					if dragged, dropped := ui.Drop[dashboardCardDrag](slot); dropped {
+						droppedID = dragged.ID
+						dropCol, dropRow = col, r
+					}
+				}
+			}
+
+			if snapCol >= 0 && snapRow >= 0 {
+				if draggedItem, ok := s.dashboardLayout.Item(snapID); ok {
+					clampedCol := preferences.ClampTargetCol(snapCol, draggedItem.ColSpan)
+					px, py, pw, ph := bentoRect(clampedCol, snapRow, draggedItem.ColSpan, draggedItem.RowSpan, cellW)
+					ui.Box(c).
+						Absolute().Left(px).Top(py).Size(pw, ph).
+						PassThrough().
+						Radius(presentation.RadiusPanel).
+						Background(presentation.ColorBrandTintStrong).
+						Border(2, presentation.ColorBrand)
+				}
+			}
+
+			if droppedID != "" {
+				s.dashboardDraggingID = ""
+				id, col, row := droppedID, dropCol, dropRow
+				s.featureHost().OnMain(func() {
+					s.placeDashboardCard(id, col, row, available)
+				})
+			} else if !anyDragging {
+				s.dashboardDraggingID = ""
+			}
+		}
+	})
+}
+
+func rowKey(r int) int { return r }
+
+func dashboardToolIcon(c *ui.Context, key string, mark *ui.SVG, label string) bool {
+	c.Key("dash-tool-" + key)
+	btn := ui.ButtonBase(c).
+		Label(label).
+		Tooltip(label).
+		Size(float32(32), float32(32)).
+		Radius(presentation.RadiusField).
+		Focusable().
+		Center().
+		Cursor(ui.CursorPointer)
+	ink := presentation.ColorTextMuted
+	switch {
+	case btn.Pressed():
+		btn = btn.Background(presentation.ColorActive)
+		ink = presentation.ColorText
+	case btn.Hovered() || btn.Focused():
+		btn = btn.Background(presentation.ColorHover)
+		ink = presentation.ColorText
+	}
+	btn.Children(func() {
+		if mark != nil {
+			ui.Box(c).Size(presentation.IconBoxSize, presentation.IconBoxSize).Center().Children(func() {
+				ui.Icon(c, mark).Size(presentation.IconGlyphSize, presentation.IconGlyphSize).TextColor(ink)
+			})
+		}
+	})
+	return btn.Clicked()
+}
+
+func dashboardCompactAction(c *ui.Context, key, label string, primary bool) bool {
+	c.Key("dash-act-" + key)
+	btn := ui.ButtonBase(c).
+		Label(label).
+		Height(float32(32)).
+		Padding(0, float32(12)).
+		Radius(presentation.RadiusField).
+		Focusable().
+		Center().
+		Cursor(ui.CursorPointer)
+	ink := presentation.ColorTextMuted
+	if primary {
+		ink = presentation.ColorOnBrand
+		switch {
+		case btn.Pressed():
+			btn = btn.Background(presentation.ColorBrandPressed)
+		case btn.Hovered() || btn.Focused():
+			btn = btn.Background(presentation.ColorBrandHover)
+		default:
+			btn = btn.Background(presentation.ColorBrand)
+		}
+	} else {
+		switch {
+		case btn.Pressed():
+			btn = btn.Background(presentation.ColorActive)
+			ink = presentation.ColorText
+		case btn.Hovered() || btn.Focused():
+			btn = btn.Background(presentation.ColorHover)
+			ink = presentation.ColorText
+		}
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(presentation.SizeSmall).FontWeight(500).TextColor(ink).SingleLine()
+	})
+	return btn.Clicked()
+}
+
+func bentoRect(col, row, colSpan, rowSpan int, cellW float32) (x, y, w, h float32) {
+	x = float32(col) * (cellW + bentoGap)
+	y = float32(row) * (bentoCellHeight + bentoGap)
+	w = float32(colSpan)*cellW + float32(colSpan-1)*bentoGap
+	h = float32(rowSpan)*bentoCellHeight + float32(rowSpan-1)*bentoGap
+	return x, y, w, h
+}
+
+func (s *State) dashboardScrollState(id string) *ui.ScrollState {
+	if s.dashboardScrolls == nil {
+		s.dashboardScrolls = make(map[string]*ui.ScrollState)
+	}
+	st, ok := s.dashboardScrolls[id]
+	if !ok {
+		st = &ui.ScrollState{}
+		s.dashboardScrolls[id] = st
+	}
+	return st
+}
+
+func (s *State) dashboardNormalCard(c *ui.Context, item preferences.DashboardItem, x, y, w, h float32) {
+	c.Key("bento-card-" + item.ID)
+	card := ui.Box(c).
+		Absolute().Left(x).Top(y).Size(w, h).
+		Background(presentation.ColorSurface).
+		Border(1, presentation.ColorBorder).
+		Radius(presentation.RadiusPanel).
+		Clip()
+	if isMetricDashboardCard(item.ID) {
+		card.Children(func() {
+			ui.Column(c).Fill().Padding(float32(14), presentation.SettingRowPadX).Children(func() {
+				s.dashboardCardBody(c, item.ID)
+			})
+		})
+		return
+	}
+	if item.ID == preferences.DashboardBlockClipboard {
+		// 剪贴板卡片固定展示前 5 条，不使用滚动容器；外框左右 8px 配合行内 8px 对齐 16px 基线。
+		card.Children(func() {
+			ui.Column(c).Fill().Padding(float32(14), float32(8), float32(12), float32(8)).Children(func() {
+				s.dashboardCardBody(c, item.ID)
+			})
+		})
+		return
+	}
+	scrollState := s.dashboardScrollState(item.ID)
+	card.Children(func() {
+		ui.Scroll(c).
+			Fill().
+			TrackScroll(scrollState).
+			ScrollbarInsets(0, -24, 0, 0).
+			Children(func() {
+				ui.Column(c).
+					FillWidth().
+					Padding(float32(14), presentation.SettingRowPadX, float32(18), presentation.SettingRowPadX).
+					Gap(presentation.FieldGap).
+					Children(func() {
+						s.dashboardCardBody(c, item.ID)
+					})
+			})
+		// 当上方仍有可回滚内容时在顶部叠一层 32px 渐变蒙层；回到顶部后自动消失。
+		if scrollState.MaxY > 2 && scrollState.Y > 2 {
+			ui.Box(c).
+				Absolute().Left(0).Right(0).Top(0).Height(float32(32)).
+				PassThrough().
+				LinearGradient(ui.LinearGradient{
+					Angle: 180,
+					Stops: []ui.GradientStop{
+						{Color: presentation.ColorSurface, At: 0},
+						{Color: presentation.ColorSurface.Alpha(0.85), At: 0.35},
+						{Color: presentation.ColorSurface.Alpha(0), At: 1},
+					},
+				})
+		}
+		// 当下方仍有可滚内容时在底部叠一层 32px 渐变蒙层，柔化裁切边缘并提示可继续滚动；滚到底部后自动消失。
+		if scrollState.MaxY > 2 && scrollState.Y < scrollState.MaxY-2 {
+			ui.Box(c).
+				Absolute().Left(0).Right(0).Bottom(0).Height(float32(32)).
+				PassThrough().
+				LinearGradient(ui.LinearGradient{
+					Angle: 180,
+					Stops: []ui.GradientStop{
+						{Color: presentation.ColorSurface.Alpha(0), At: 0},
+						{Color: presentation.ColorSurface.Alpha(0.85), At: 0.65},
+						{Color: presentation.ColorSurface, At: 1},
+					},
+				})
+		}
+	})
+}
+
+func isMetricDashboardCard(id string) bool {
+	return id == preferences.DashboardBlockDeepSeek ||
+		id == preferences.DashboardBlockCodex ||
+		id == preferences.DashboardBlockGrok
+}
+
+func (s *State) dashboardEditCard(c *ui.Context, item preferences.DashboardItem, available []string, x, y, w, h float32) bool {
+	c.Key("bento-edit-" + item.ID)
+	card := ui.Column(c).
+		Absolute().Left(x).Top(y).Size(w, h).
+		Background(presentation.ColorSurface).
+		Border(1, presentation.ColorBrand.Alpha(0.55)).
+		Radius(presentation.RadiusPanel).
+		Padding(presentation.SettingRowPadYCompact, presentation.SettingRowPadX).
+		Gap(float32(10)).
+		Cursor(ui.CursorPointer).
+		Clip().
+		Drag(dashboardCardDrag{ID: item.ID})
+	dragging := card.Dragging()
+	if dragging {
+		card = card.Opacity(0.35)
+	}
+	card.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+			if s.gripMark != nil {
+				ui.Icon(c, s.gripMark).Size(float32(16), float32(16)).Shrink(0).TextColor(presentation.ColorTextMuted)
+			}
+			ui.Text(c, dashboardBlockTitle(item.ID)).
+				FontSize(presentation.SizeSection).
+				FontWeight(600).
+				TextColor(presentation.ColorText).
+				SingleLine().
+				Grow(1).
+				MinWidth(0)
+			if s.eyeOffMark != nil {
+				presentation.CardIconButton(c, s.eyeOffMark, "隐藏模块").OnClick(func() {
+					s.setDashboardCardVisible(item.ID, false, available)
+				})
+			}
+		})
+
+		ui.Spacer(c)
+
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+			for _, sz := range preferences.AllowedDashboardSizes(item.ID) {
+				size := sz
+				active := item.ColSpan == size.ColSpan && item.RowSpan == size.RowSpan
+				if bentoSizeChip(c, item.ID, size, active) {
+					s.resizeDashboardCard(item.ID, size.ColSpan, size.RowSpan, available)
+				}
+			}
+		})
+	})
+	return dragging
+}
+
+func bentoSizeChip(c *ui.Context, id string, size preferences.DashboardSize, active bool) bool {
+	label := size.Label()
+	c.Key("bento-sz-" + id + "-" + label)
+	btn := ui.ButtonBase(c).
+		Label(label).
+		Padding(float32(4), float32(8)).
+		Radius(presentation.RadiusField).
+		Shrink(0).
+		Cursor(ui.CursorPointer)
+	ink := presentation.ColorTextMuted
+	switch {
+	case active:
+		btn = btn.Background(presentation.ColorBrand)
+		ink = presentation.ColorOnBrand
+	case btn.Pressed():
+		btn = btn.Background(presentation.ColorActive)
+		ink = presentation.ColorText
+	case btn.Hovered() || btn.Focused():
+		btn = btn.Background(presentation.ColorHover)
+		ink = presentation.ColorText
+	default:
+		btn = btn.Background(presentation.ColorMuted)
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(presentation.SizeFine).FontWeight(500).TextColor(ink).SingleLine()
+	})
+	return btn.Clicked()
+}
+
+func (s *State) dashboardHiddenBar(c *ui.Context, available []string, hidden []string) {
+	presentation.SurfaceCard(c, func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+			ui.Text(c, "已隐藏").
+				FontSize(presentation.SizeSmall).
+				FontWeight(500).
+				TextColor(presentation.ColorTextMuted).
+				SingleLine()
+			for _, id := range hidden {
+				blockID := id
+				c.Key("bento-restore-" + blockID)
+				if presentation.DesignButton(c, "+ "+dashboardBlockTitle(blockID), presentation.ButtonSecondary).Clicked() {
+					s.setDashboardCardVisible(blockID, true, available)
+				}
+			}
+		})
+	})
+}
+
+func (s *State) dashboardCardBody(c *ui.Context, id string) {
+	switch id {
+	case preferences.DashboardBlockDeepSeek, preferences.DashboardBlockCodex, preferences.DashboardBlockGrok:
+		if panelID, ok := s.quickPanelID(id); ok {
+			s.panelUI.Content(c, panelID, s.dark)
+		}
+	case preferences.DashboardBlockClipboard:
+		if s.clipboardUI != nil {
+			s.clipboardUI.DashboardContent(c, s.clipboardDesign(), bentoClipLimit, func() {
+				s.openMainPage(presentation.PageTools)
+			})
+		}
+	case preferences.DashboardBlockPlaytime:
+		if s.playtimePanel != nil && s.playtime != nil {
+			s.playtimePanel.DrawFull(c, s.playtime)
+		}
+	case preferences.DashboardBlockAnime:
+		s.animeUI.Content(c, s.readingDesign(s.tvMark), true)
+	case preferences.DashboardBlockBilibili:
+		s.bilibiliUI.Content(c, s.readingDesign(s.bilibiliMark))
+	}
+}
+
+func (s *State) availableDashboardBlocks() []string {
+	var available []string
+	for _, id := range []string{
+		preferences.DashboardBlockDeepSeek,
+		preferences.DashboardBlockCodex,
+		preferences.DashboardBlockGrok,
+	} {
+		if _, ok := s.quickPanelID(id); ok {
+			available = append(available, id)
+		}
+	}
+	if s.clipboard != nil {
+		available = append(available, preferences.DashboardBlockClipboard)
+	}
+	if s.animeService != nil && s.animeService.Enabled() && s.animeService.Username() != "" {
+		available = append(available, preferences.DashboardBlockAnime)
+	}
+	if s.bilibiliService != nil && s.bilibiliService.Enabled() && len(s.bilibiliService.UIDs()) > 0 {
+		available = append(available, preferences.DashboardBlockBilibili)
+	}
+	if s.playtime != nil && s.playtime.Available() && s.playtimePanel != nil {
+		available = append(available, preferences.DashboardBlockPlaytime)
+	}
+	return available
+}
+
+func dashboardBlockTitle(id string) string {
+	switch id {
+	case preferences.DashboardBlockDeepSeek:
+		return "DeepSeek 余额"
+	case preferences.DashboardBlockCodex:
+		return "Codex 额度"
+	case preferences.DashboardBlockGrok:
+		return "Grok 额度"
+	case preferences.DashboardBlockClipboard:
+		return "剪贴板"
+	case preferences.DashboardBlockAnime:
+		return "动画更新"
+	case preferences.DashboardBlockBilibili:
+		return "B站 UP 监听"
+	case preferences.DashboardBlockPlaytime:
+		return "游戏时长"
+	default:
+		return id
+	}
+}
+
+func (s *State) placeDashboardCard(id string, col, row int, available []string) {
+	s.dashboardStatus = ""
+	s.dashboardLayout.Place(id, col, row, available)
+	s.saveDashboardLayout()
+}
+
+func (s *State) resizeDashboardCard(id string, colSpan, rowSpan int, available []string) {
+	s.dashboardStatus = ""
+	s.dashboardLayout.Resize(id, colSpan, rowSpan, available)
+	s.saveDashboardLayout()
+}
+
+func (s *State) setDashboardCardVisible(id string, visible bool, available []string) {
+	s.dashboardStatus = ""
+	s.dashboardLayout.SetVisible(id, visible, available)
+	s.saveDashboardLayout()
+}
+
+func (s *State) resetDashboardLayout() {
+	s.dashboardStatus = ""
+	s.dashboardLayout.Reset()
+	s.saveDashboardLayout()
+}
+
+func (s *State) saveDashboardLayout() {
+	if err := s.dashboardLayout.Save(context.Background(), s.dashboardLayoutStore); err != nil {
+		s.dashboardStatus = "看板布局没能写进设置文件：" + presentation.FriendlyError(err) + "（本次运行内已生效）"
+	}
+	s.Refresh()
+}
+
+// toolsPageView 是主窗口「工具」页：顶部预留工具切换槽（首期仅提供剪贴板历史，不放未实现工具占位）。
+func (s *State) toolsPageView(c *ui.Context) {
+	if s.clipboard == nil {
+		presentation.PageShell(c, 720, func() {
+			presentation.EmptyState(c, "剪贴板工具不可用", "", nil)
+		})
+		return
+	}
+	ui.Column(c).Fill().Background(presentation.ColorCanvas).Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).
+			Background(presentation.ColorSidebar).
+			BorderWidth(0, 0, 1, 0).
+			BorderColor(presentation.ColorBorder).
+			Padding(float32(10), presentation.PageEdge).
+			AlignItems(ui.Center).
+			Gap(float32(8)).
+			Children(func() {
+				ui.Box(c).
+					Padding(float32(6), float32(12)).
+					Radius(presentation.RadiusField).
+					Background(presentation.ColorBrand).
+					Children(func() {
+						ui.Text(c, "剪贴板历史").
+							FontSize(presentation.SizeSmall).
+							FontWeight(500).
+							TextColor(presentation.ColorOnBrand).
+							SingleLine()
+					})
+			})
+		ui.Column(c).FillWidth().Grow(1).Children(func() {
+			s.clipboardUI.PageView(c, s.clipboardDesign())
+		})
+	})
+}

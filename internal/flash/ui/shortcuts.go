@@ -14,7 +14,7 @@ func (s *State) shortcutButton(c *ui.Context) ui.Element {
 		Accelerator: s.accelerator,
 		Recording:   s.recording,
 		ClearMark:   s.closeMark,
-		ClearLabel:  "清除闪念快捷键",
+		ClearLabel:  "清除便签快捷键",
 		OnInput:     s.captureShortcut,
 		OnPress: func() {
 			if s.recording {
@@ -73,7 +73,7 @@ func (s *State) applyAccelerator(accelerator string) {
 	s.recording = false
 	s.shortcutNote = ""
 	if s.flashes == nil {
-		s.shortcutNote = "闪念没有装上"
+		s.shortcutNote = "便签没有装上"
 		s.host.Refresh()
 		return
 	}
@@ -106,7 +106,7 @@ func (s *State) clearAccelerator() {
 	s.recording = false
 	s.shortcutNote = ""
 	if s.flashes == nil {
-		s.shortcutNote = "闪念没有装上"
+		s.shortcutNote = "便签没有装上"
 		s.host.Refresh()
 		return
 	}

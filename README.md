@@ -1,12 +1,12 @@
 # Boku Desktop
 
 Desktop 按业务功能组织代码：每个功能目录包含自己的业务服务与 `ui/` 子包。
-`internal/app` 负责托盘、窗口壳、设置导航和功能 UI 装配；
-`internal/presentation` 提供共享设计系统、布局、基础控件与 Shell 宿主契约。
+`internal/app` 负责托盘、轻量悬浮窗、懒创建的统一主窗口（56px Rail 收拢看板 / 日记 / 便签 / 工具 / 设置）和功能 UI 装配；
+`internal/presentation` 提供共享设计系统、Rail / PageShell / SurfaceCard / ModuleHeader / EmptyState 原语与 Shell 宿主契约。
 
 [![CI](https://github.com/QiYuOr2/boku-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/QiYuOr2/boku-desktop/actions/workflows/ci.yml)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/QiYuOr2/boku-desktop)](https://github.com/QiYuOr2/boku-desktop/blob/main/go.mod)
-[![MyGo](https://img.shields.io/badge/MyGo-v0.5.1-00ADD8)](https://github.com/egoist/mygo)
+[![MyGo](https://img.shields.io/badge/MyGo-v0.7.3-00ADD8)](https://github.com/egoist/mygo)
 [![License](https://img.shields.io/github/license/QiYuOr2/boku-desktop)](./LICENSE)
 
 <p align="center">
@@ -28,9 +28,9 @@ Desktop 按业务功能组织代码：每个功能目录包含自己的业务服
 
 每天都会反复打开的网页、命令行和小工具，不应该散在各处。Boku 把它们收进一个轻量的托盘入口：
 
-- **看状态**：在一张悬浮小卡片中查看 API 余额和 Codex 额度。
-- **随手处理**：划词即译，复制过的内容随时找回。
-- **不打断工作**：没有常驻主窗口；左键点托盘图标开合面板，用完即走。
+- **看状态**：左键点托盘在悬浮小卡片中速览 API 余额、Codex/Grok 额度与今日游戏时长，按需打开统一主窗口使用可拖拽吸附的便当式看板与完整图表。
+- **随手处理**：划词/截图即译、实时字幕、快速便签，最近 5 条剪贴板在看板直达，完整历史与个人日记收拢在主窗口内随时找回。
+- **不打断工作**：开机静默常驻托盘，主窗口按需懒创建、关闭即销毁退回托盘。
 
 ## 已有能力
 
@@ -43,7 +43,8 @@ Desktop 按业务功能组织代码：每个功能目录包含自己的业务服
 | 识别屏幕上的二维码 | 点截图按钮左侧的二维码按钮，框选二维码，在本地解析为文本并复制；不联网，也不依赖翻译服务。 |
 | 自动更新 | 启动后检查 GitHub Release，后台下载并校验新版本；设置 > 关于出现「重启并更新」。 |
 | 找回刚才复制的内容 | 自动保留文本、链接、JSON、代码、文件和图片；点一条即可复制回剪贴板。 |
-| 管理设置与凭据 | 在一个设置窗口中管理 API Key、翻译、剪贴板、外观与应用信息。 |
+| 记日记与便签 | 在主窗口「日记 / 便签」页记录个人日记（支持 Markdown、内嵌本地图片与 EXIF/GPS 预览及云同步）或纯文字便签。 |
+| 管理设置与凭据 | 在主窗口「设置」页统一管理 API Key、翻译、剪贴板、日记同步、外观与应用信息。 |
 
 ## 三步开始
 

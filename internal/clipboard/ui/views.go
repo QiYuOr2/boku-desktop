@@ -76,113 +76,230 @@ func (s *State) clipboardHistoryError() error {
 	return s.clipboard.HistoryError()
 }
 
-// HistoryView 列出记录中的复制内容。它读取的是工具已持有的数据，
-// 绘制时不复制任何内容。
-//
-// 打开时会异步读一次剪贴板：剪贴板读取可能被他方占用而阻塞，不能
-// 在窗口显示后空等；读完再请求一帧刷新，避免窗口已绘制但仍是空的。
-func (s *State) HistoryView(c *ui.Context, design presentation.ClipboardDesign) {
+// DashboardContent 绘制可嵌入主窗口看板 Bento 卡片的最近 N 条剪贴板记录：
+// 采用极简 90/10 中性风格（无多余彩色底块与行间分割线），与看板其余模块头高及间距统一。
+func (s *State) DashboardContent(c *ui.Context, design presentation.ClipboardDesign, limit int, onOpenAll func()) {
 	s.design = design
-	s.design.WindowFrame(c).Children(func() {
-		ui.Row(c).FillWidth().Shrink(0).
-			Padding(s.design.PageEdge/2, s.design.PageEdge).
-			AlignItems(ui.Center).
-			Children(func() {
-				ui.Text(c, "最近 "+strconv.Itoa(s.clipboardHistorySize())+" 条").
-					FontSize(s.design.SizeSection).FontWeight(600).TextColor(s.design.ColorTextBody).SingleLine()
-				ui.Spacer(c)
-				ui.Text(c, "点击即复制").FontSize(s.design.SizeSmall).TextColor(s.design.ColorTextMuted).SingleLine()
+	if limit <= 0 {
+		limit = 5
+	}
+	entries := s.clipboardHistory()
+	if len(entries) > limit {
+		entries = entries[:limit]
+	}
+	ui.Column(c).Fill().Gap(float32(8)).Children(func() {
+		ui.Row(c).FillWidth().Padding(0, float32(8)).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+				ui.Box(c).Size(float32(20), float32(20)).Shrink(0).Radius(float32(6)).Background(presentation.ColorMuted).Center().Children(func() {
+					ui.Icon(c, design.Mark).Size(float32(12), float32(12)).TextColor(presentation.ColorTextMuted)
+				})
+				ui.Text(c, "剪贴板").
+					FontSize(presentation.SizeQuickName).
+					FontWeight(600).
+					TextColor(presentation.PanelInk).
+					SingleLine()
+				if len(entries) > 0 {
+					ui.Box(c).Background(presentation.ColorMuted).Radius(float32(10)).Padding(float32(2), float32(6)).Children(func() {
+						ui.Text(c, strconv.Itoa(len(entries))).FontSize(presentation.SizeQuickTiny).FontWeight(600).TextColor(presentation.ColorTextMuted).SingleLine()
+					})
+				}
 			})
-		s.design.Hairline(c)
+			ui.Spacer(c)
+			if onOpenAll != nil && presentation.TextAction(c, "全部", presentation.ColorTextMuted).Clicked() {
+				onOpenAll()
+			}
+		})
+		if err := s.clipboardHistoryError(); err != nil {
+			ui.Column(c).FillWidth().Padding(0, float32(8)).Children(func() {
+				s.design.Notice(c, true, "读不到历史："+s.design.FriendlyError(err))
+			})
+			return
+		}
+		if len(entries) == 0 {
+			ui.Column(c).FillWidth().Padding(0, float32(8)).Children(func() {
+				ui.Text(c, "暂无剪贴板记录").
+					FontSize(presentation.SizeQuickFine).
+					TextColor(presentation.PanelFaint).
+					SingleLine()
+			})
+			return
+		}
+		ui.Column(c).FillWidth().Grow(1).Gap(float32(2)).Children(func() {
+			for _, entry := range entries {
+				s.dashboardRow(c, entry)
+			}
+		})
+	})
+}
+
+func (s *State) dashboardRow(c *ui.Context, entry domain.ClipboardEntry) {
+	c.Key("dash-clip-" + entry.ID)
+	iconBg, iconInk, mark := s.kindTint(entry)
+	row := ui.ButtonBase(c).FillWidth().
+		Padding(float32(5), float32(8)).
+		Radius(presentation.RadiusField).
+		AlignItems(ui.Center).
+		Gap(float32(8)).
+		Cursor(ui.CursorPointer)
+	justCopied := entry.ID == s.copiedEntry
+	switch {
+	case justCopied:
+		row = row.Background(presentation.ColorBrandTint)
+		iconBg = presentation.ColorBrandTintStrong
+		iconInk = presentation.ColorBrand
+	case row.Pressed():
+		row = row.Background(presentation.ColorActive)
+	case row.Hovered() || row.Focused():
+		row = row.Background(presentation.ColorMuted)
+		if entry.Kind == domain.ClipKindText {
+			iconBg = presentation.ColorSurface
+			iconInk = presentation.ColorText
+		}
+	}
+	row.Children(func() {
+		ui.Box(c).Size(float32(20), float32(20)).Shrink(0).Radius(float32(6)).Background(iconBg).Center().Children(func() {
+			ui.Icon(c, mark).Size(float32(12), float32(12)).TextColor(iconInk)
+		})
+		ui.Text(c, entry.Line()).
+			FontSize(presentation.SizeQuickFine).
+			TextColor(presentation.ColorTextBody).
+			Font(fontOf(entry)).
+			SingleLine().
+			Grow(1).
+			MinWidth(0)
+		if justCopied {
+			ui.Text(c, "已复制").
+				FontSize(presentation.SizeQuickTiny).
+				FontWeight(500).
+				TextColor(presentation.ColorBrand).
+				SingleLine().
+				Shrink(0)
+		} else {
+			ui.Text(c, copiedClock(entry.CopiedAt)).
+				FontSize(presentation.SizeQuickTiny).
+				TextColor(presentation.PanelFaint).
+				SingleLine().
+				Shrink(0)
+		}
+	})
+	if row.Clicked() {
+		s.copyEntry(entry)
+	}
+}
+
+// PageView 是可嵌入主窗口「工具」页的剪贴板历史视图（不调用 c.Root()），
+// 与设置页及看板统一采用 90/10 中性单层面板：普通文本保持中性灰，非文本类型用轻淡语义色区分。
+func (s *State) PageView(c *ui.Context, design presentation.ClipboardDesign) {
+	s.design = design
+	presentation.PageShell(c, 840, func() {
+		presentation.ModuleHeader(c, design.Mark, presentation.ColorTextMuted, "剪贴板历史", "最近 "+strconv.Itoa(s.clipboardHistorySize())+" 条", func() {
+			ui.Text(c, "点击即复制").FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted).SingleLine()
+		})
 
 		if err := s.clipboardHistoryError(); err != nil {
-			s.design.Content(c, true, func() {
-				s.design.Inset(c, func() {
-					s.design.Notice(c, true, "读不到上次的历史："+s.design.FriendlyError(err))
-					s.design.Notice(c, false, "新复制的仍然会记下来。")
-				})
+			presentation.SurfaceCard(c, func() {
+				s.design.Notice(c, true, "读不到上次的历史："+s.design.FriendlyError(err))
+				s.design.Notice(c, false, "新复制的仍然会记下来。")
 			})
 			return
 		}
 
 		entries := s.clipboardHistory()
 		if len(entries) == 0 {
-			s.design.Content(c, true, func() {
-				s.design.Inset(c, func() {
-					ui.Text(c, "还没有记录。").
-						FontSize(s.design.SizeBody).
-						TextColor(s.design.ColorTextMuted)
-					ui.Text(c, "复制一段内容，再打开这里。").
-						FontSize(s.design.SizeSmall).
-						TextColor(s.design.ColorTextMuted)
-				})
+			presentation.SurfaceCard(c, func() {
+				presentation.EmptyState(c, "还没有剪贴板记录", "复制一段内容后再回来查看。", nil)
 			})
 			return
 		}
 
-		list := ui.Scroll(c).FillWidth().Grow(1)
-		list.Children(func() {
-			ui.Column(c).FillWidth().Children(func() {
-				for index, entry := range entries {
-					if index > 0 {
-						s.design.RowDivider(c)
-					}
-					s.historyRow(c, entry)
+		presentation.SettingsPanel(c, func() {
+			for index, entry := range entries {
+				if index > 0 {
+					presentation.SettingsDivider(c)
 				}
-			})
+				s.historyRow(c, entry)
+			}
 		})
 	})
 }
 
-// historyRow 绘制一条记录：整行都是按钮（扩大点击区域）；按下时与
-// 复制后短暂保留按下态，让点击反馈落在行本身。
+// historyRow 绘制一条记录：普通文本中性灰，特殊类型用轻淡语义底与图标色标出，复制成功以品牌绿提示。
 func (s *State) historyRow(c *ui.Context, entry domain.ClipboardEntry) {
-	tile, ink, mark := s.historyKind(entry)
+	c.Key("hist-clip-" + entry.ID)
+	badgeBg, badgeInk, mark := s.kindTint(entry)
+	iconBg, iconInk := badgeBg, badgeInk
 	label := historyLabel(entry)
 	row := ui.ButtonBase(c).FillWidth().
-		Padding(float32(10), float32(12)).
+		Padding(float32(12), float32(16)).
 		AlignItems(ui.Center).
-		Gap(float32(12))
+		Gap(float32(12)).
+		Cursor(ui.CursorPointer)
 	justCopied := entry.ID == s.copiedEntry
-	// 复制后行会保留淡色高亮：浅色页面上 10% 足够，深色页面需更浓才看得出。
-	wash := float32(0.10)
-	if s.design.Dark {
-		wash = 0.20
-	}
 	switch {
 	case justCopied:
-		row.Background(ink.Alpha(wash))
+		row = row.Background(presentation.ColorBrandTint)
+		iconBg = presentation.ColorBrandTintStrong
+		iconInk = presentation.ColorBrand
 	case row.Pressed():
-		row.Background(s.design.ColorActive)
+		row = row.Background(presentation.ColorActive)
 	case row.Hovered() || row.Focused():
-		row.Background(s.design.ColorRowAlt)
+		row = row.Background(presentation.ColorHover)
+		if entry.Kind == domain.ClipKindText {
+			iconBg = presentation.ColorSurface
+			iconInk = presentation.ColorText
+		}
 	}
 	row.Children(func() {
-		s.design.KindTile(c, mark, tile, ink)
+		ui.Box(c).Size(float32(28), float32(28)).Shrink(0).Radius(presentation.RadiusField).Background(iconBg).Center().Children(func() {
+			ui.Icon(c, mark).Size(float32(15), float32(15)).TextColor(iconInk)
+		})
 		ui.Text(c, entry.Line()).
-			FontSize(s.design.SizeBody).
-			TextColor(s.inkText(entry)).
+			FontSize(presentation.SizeBody).
+			TextColor(presentation.ColorText).
 			Font(fontOf(entry)).
 			SingleLine().
 			Grow(1).
 			MinWidth(0)
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
 			if entry.Note != "" {
-				// 这条记录的读取本身注意到的信息（如内容不完整），照存储原样展示。
 				s.design.Notice(c, true, entry.Note)
 			}
 			if label != "" {
-				s.design.KindBadge(c, tile, ink, label)
+				ui.Box(c).Padding(float32(2), float32(6)).Radius(float32(6)).Background(badgeBg).Children(func() {
+					ui.Text(c, label).FontSize(presentation.SizeFine).FontWeight(500).TextColor(badgeInk).SingleLine()
+				})
 			}
-			ui.Text(c, copiedClock(entry.CopiedAt)).
-				FontSize(s.design.SizeSmall).
-				TextColor(s.design.ColorTextMuted).
-				SingleLine()
+			if justCopied {
+				ui.Text(c, "已复制").
+					FontSize(presentation.SizeSmall).
+					FontWeight(500).
+					TextColor(presentation.ColorBrand).
+					SingleLine()
+			} else {
+				ui.Text(c, copiedClock(entry.CopiedAt)).
+					FontSize(presentation.SizeSmall).
+					TextColor(presentation.ColorTextMuted).
+					SingleLine()
+			}
 		})
 	})
 	if row.Clicked() {
 		s.copyEntry(entry)
 	}
+}
+
+// kindTint 返回克制的 90/10 类型视觉编码：
+// 普通文本保持中性灰，图片 / 文件 / 链接 / JSON / 代码仅在图标小块与类型胶囊上叠加低饱和语义色。
+func (s *State) kindTint(entry domain.ClipboardEntry) (bg, ink ui.Color, mark *ui.SVG) {
+	_, kindInk, mark := s.historyKind(entry)
+	if entry.Kind == domain.ClipKindText {
+		return presentation.ColorMuted, presentation.ColorTextMuted, mark
+	}
+	alpha := float32(0.10)
+	if s.design.Dark {
+		alpha = 0.18
+	}
+	return kindInk.Alpha(alpha), kindInk, mark
 }
 
 // inkText 返回记录文本的颜色：链接用链接色，其余用正文色。

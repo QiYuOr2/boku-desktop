@@ -11,6 +11,10 @@ import (
 type State struct {
 	autostart        autostart.Manager
 	autostartStatus  autostartStatus
+	autostartCache   autostartSnapshot
+	launcherCached   bool
+	launcher         autostart.Launcher
+	launcherErr      error
 	appearanceStatus string
 	host             presentation.Host
 }

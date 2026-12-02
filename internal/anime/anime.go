@@ -27,6 +27,8 @@ const (
 	bangumiRequestTimeout = 30 * time.Second
 	bangumiRetryDelay     = 500 * time.Millisecond
 	bangumiConcurrency    = 3
+	// upcomingDays 是除今天外额外拉取的未来预告天数（今日 + 未来 7 天）。
+	upcomingDays = 7
 )
 
 // bangumiAPIBaseURL 声明为变量仅为让 HTTP 测试能用 httptest；生产值来自厂商常量，不是用户输入。
@@ -152,7 +154,7 @@ func (s *Service) Refresh(ctx context.Context) error {
 	loc := shanghai()
 	now := s.now().In(loc)
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	end := start.AddDate(0, 0, 1)
+	end := start.AddDate(0, 0, 1+upcomingDays)
 	endpoint := bangumiAPIBaseURL + "/v0/users/" + url.PathEscape(settings.Username) + "/collections?subject_type=2&type=3&limit=100"
 	headers := s.headers(ctx)
 	result, err := s.getJSON(ctx, endpoint, headers)
@@ -176,6 +178,9 @@ func (s *Service) Refresh(ctx context.Context) error {
 		return err
 	}
 	sort.Slice(all, func(i, j int) bool {
+		if !all[i].AirDate.Equal(all[j].AirDate) {
+			return all[i].AirDate.Before(all[j].AirDate)
+		}
 		if all[i].SubjectName != all[j].SubjectName {
 			return all[i].SubjectName < all[j].SubjectName
 		}

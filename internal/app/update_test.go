@@ -222,7 +222,7 @@ func TestUpdateWithoutAService(t *testing.T) {
 		t.Errorf("a state with no service put %d items in the menu, want none", len(items))
 	}
 	labels := menuLabels(state.menu())
-	want := []string{"打开 Boku", "设置…", "", "退出 Boku"}
+	want := []string{"打开主窗口", "打开面板", "设置…", "", "退出 Boku"}
 	if len(labels) != len(want) {
 		t.Fatalf("the menu is %v, want %v", labels, want)
 	}
@@ -267,7 +267,7 @@ func TestUpdateMenuFollowsTheService(t *testing.T) {
 		t.Errorf("the menu item is %q, want %q", got, want)
 	}
 	labels := menuLabels(state.menu())
-	if len(labels) != 5 || labels[2] != "重启并更新到 0.1.0-beta.6" {
+	if len(labels) != 6 || labels[3] != "重启并更新到 0.1.0-beta.6" {
 		t.Errorf("the menu is %v, want the update line between 设置… and the way out", labels)
 	}
 	// 再次就绪且未改变：仍恰好一行。

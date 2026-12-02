@@ -66,6 +66,7 @@ type State struct {
 	openSettings func()
 
 	mode         viewMode
+	lastToday    diary.DateKey
 	shownMonth   diary.Month
 	selectedDate diary.DateKey
 	filterByDate bool
@@ -189,6 +190,7 @@ func New(svc *diary.Service, host presentation.Host, mark *ui.SVG, openSettings 
 		mark:          mark,
 		openSettings:  openSettings,
 		mode:          modeTimeline,
+		lastToday:     today,
 		shownMonth:    today.MonthValue(),
 		selectedDate:  today,
 		dayCounts:     map[diary.DateKey]int{},
@@ -245,6 +247,7 @@ func (s *State) Reload() {
 	if s.svc == nil {
 		return
 	}
+	s.syncTodayIfRolledOver()
 	counts, err := s.svc.DayCounts()
 	if err != nil {
 		s.loadErr = err
@@ -380,9 +383,30 @@ func (s *State) OnWindowFocus() {
 	s.TriggerAutoSync(false)
 }
 
+// SetEditorDraftForTest 仅供跨包行为测试写入编辑器草稿并标脏。
+func (s *State) SetEditorDraftForTest(title, body string) {
+	s.ed.title = title
+	s.ed.markdown = body
+	s.ed.lastTitle = title
+	s.ed.lastMarkdown = body
+	s.markEditorDirty()
+}
+
+// OnEnter 在主窗口切换到日记页或打开日记时触发，等同 OnWindowOpen。
+func (s *State) OnEnter() { s.OnWindowOpen() }
+
+// OnFocus 在主窗口获焦且当前处于日记页时触发，等同 OnWindowFocus。
+func (s *State) OnFocus() { s.OnWindowFocus() }
+
+// OnLeave 在切离日记页或关闭主窗口时触发：自动落盘草稿、清理灯箱与二次确认并停止前台轮询。
+func (s *State) OnLeave() { s.OnWindowClose() }
+
 // OnWindowClose 在日记窗口关闭时停止前台轮询、落盘未保存草稿，若有待同步改动则后台推送一次。
 func (s *State) OnWindowClose() {
 	s.sync.windowOpen = false
+	s.lightboxFilename = ""
+	s.confirmDeleteID = ""
+	s.ed.panel = panelNone
 	s.stopSyncPoll()
 	s.FlushOnClose()
 	s.ReloadSyncStatusLocal()
@@ -479,8 +503,26 @@ func (s *State) JumpToday() {
 	s.host.Refresh()
 }
 
+// syncTodayIfRolledOver 在跨午夜或跨月后自动把未筛选的月历与选中日同步到新的今天。
+func (s *State) syncTodayIfRolledOver() {
+	today := s.today()
+	if today == s.lastToday {
+		return
+	}
+	oldToday := s.lastToday
+	s.lastToday = today
+	if !s.filterByDate {
+		if s.selectedDate == oldToday {
+			s.selectedDate = today
+		}
+		if s.shownMonth == oldToday.MonthValue() {
+			s.shownMonth = today.MonthValue()
+		}
+	}
+}
+
 func (s *State) SelectDay(day diary.DateKey) {
-	if day.IsFuture(s.now()) {
+	if day.After(s.today()) {
 		return
 	}
 	if s.selectedDate == day && s.filterByDate {
@@ -493,7 +535,10 @@ func (s *State) SelectDay(day diary.DateKey) {
 	s.searchQuery = ""
 	s.lastSearchQuery = ""
 	s.confirmDeleteID = ""
-	if s.mode == modeDetail {
+	if s.mode == modeEditor {
+		s.FlushOnClose()
+		s.mode = modeTimeline
+	} else if s.mode == modeDetail {
 		s.mode = modeTimeline
 		s.currentEntry = nil
 	}
@@ -590,13 +635,73 @@ func (s *State) CloseLightbox() {
 	s.host.Refresh()
 }
 
+func (s *State) lightboxAttachment() *diary.Attachment {
+	if s.lightboxFilename == "" {
+		return nil
+	}
+	if s.mode == modeEditor {
+		for i := range s.ed.attachments {
+			if s.ed.attachments[i].Filename == s.lightboxFilename {
+				att := s.ed.attachments[i]
+				return &att
+			}
+		}
+	}
+	if s.currentEntry != nil {
+		for i := range s.currentEntry.Attachments {
+			if s.currentEntry.Attachments[i].Filename == s.lightboxFilename {
+				att := s.currentEntry.Attachments[i]
+				return &att
+			}
+		}
+	}
+	return nil
+}
+
+func (s *State) ClearLightboxLocation() {
+	att := s.lightboxAttachment()
+	if att == nil || att.Metadata == nil || !att.Metadata.HasLocation() {
+		return
+	}
+	if s.mode == modeEditor {
+		for i := range s.ed.attachments {
+			if s.ed.attachments[i].ID == att.ID {
+				s.ed.attachments[i].Metadata = s.ed.attachments[i].Metadata.ClearingLocation()
+			}
+		}
+		if up, ok := s.ed.uploads[att.ID]; ok {
+			up.Metadata = up.Metadata.ClearingLocation()
+			s.ed.uploads[att.ID] = up
+		}
+		s.markEditorDirty()
+		s.host.Refresh()
+		return
+	}
+	if s.currentEntry != nil && s.svc != nil {
+		updated := *s.currentEntry
+		atts := make([]diary.Attachment, len(updated.Attachments))
+		copy(atts, updated.Attachments)
+		for i := range atts {
+			if atts[i].ID == att.ID {
+				atts[i].Metadata = atts[i].Metadata.ClearingLocation()
+			}
+		}
+		updated.Attachments = atts
+		if saved, err := s.svc.Save(updated, nil, nil); err == nil {
+			s.currentEntry = &saved
+			s.Reload()
+			s.TriggerAutoSync(true)
+		}
+	}
+}
+
 // --- 编辑器 ---
 
 func (s *State) NewEntry(date diary.DateKey) {
 	if s.svc == nil {
 		return
 	}
-	if date.IsZero() || date.IsFuture(s.now()) {
+	if date.IsZero() || date.After(s.today()) {
 		date = s.today()
 	}
 	id, err := domain.NewID()
@@ -886,7 +991,7 @@ func (s *State) ApplyDateInput() {
 		s.host.Refresh()
 		return
 	}
-	if parsed.IsFuture(s.now()) {
+	if parsed.After(s.today()) {
 		s.ed.saveErr = "不能选择未来的日期。"
 		s.host.Refresh()
 		return
@@ -962,6 +1067,8 @@ func (s *State) PickImages() {
 			for _, up := range uploads {
 				s.ed.uploads[up.ID] = up
 				s.ed.attachments = append(s.ed.attachments, up.Attachment())
+				s.ed.markdown = diary.InsertAttachmentRef(s.ed.markdown, up.ID)
+				s.ed.lastMarkdown = s.ed.markdown
 				if bmp, decErr := ui.DecodeBitmap(up.Data); decErr == nil {
 					s.bitmaps[up.Filename] = bmp
 				}
@@ -981,6 +1088,13 @@ func (s *State) PickImages() {
 	}()
 }
 
+func (s *State) InsertAttachmentRef(id string) {
+	s.ed.markdown = diary.InsertAttachmentRef(s.ed.markdown, id)
+	s.ed.lastMarkdown = s.ed.markdown
+	s.markEditorDirty()
+	s.host.Refresh()
+}
+
 func (s *State) RemoveAttachment(id string) {
 	out := make([]diary.Attachment, 0, len(s.ed.attachments))
 	for _, att := range s.ed.attachments {
@@ -992,6 +1106,8 @@ func (s *State) RemoveAttachment(id string) {
 		out = append(out, att)
 	}
 	s.ed.attachments = out
+	s.ed.markdown = diary.RemoveAttachmentRef(s.ed.markdown, id)
+	s.ed.lastMarkdown = s.ed.markdown
 	s.markEditorDirty()
 	s.host.Refresh()
 }

@@ -51,6 +51,12 @@ func TestBothAppearancesNameTheApplicationFont(t *testing.T) {
 		if got := Theme(dark).Font; got != UiFontFamily {
 			t.Errorf("theme(dark=%v).Font = %q, want %q", dark, got, UiFontFamily)
 		}
+		if Theme(dark) != Theme(dark) {
+			t.Errorf("Theme(dark=%v) returned a new allocation on repeated call", dark)
+		}
+	}
+	if Theme(false) == Theme(true) {
+		t.Error("light and dark themes must be distinct instances")
 	}
 }
 

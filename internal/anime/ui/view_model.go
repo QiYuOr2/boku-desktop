@@ -78,21 +78,76 @@ func (v *ViewModel) CacheCovers(items []domain.EpisodeRelease) {
 	}
 }
 
+var shanghaiZone = time.FixedZone("CST", 8*60*60)
+
+func shanghaiDay(at time.Time) time.Time {
+	t := at.In(shanghaiZone)
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, shanghaiZone)
+}
+
+// TodayItems 从今日 + 未来 7 天列表中筛选仅在今天（上海日历日）播出的剧集，供 320pt 托盘悬浮窗使用。
+func TodayItems(items []domain.EpisodeRelease, now time.Time) []domain.EpisodeRelease {
+	today := shanghaiDay(now)
+	out := make([]domain.EpisodeRelease, 0, len(items))
+	for _, item := range items {
+		if item.AirDate.IsZero() || shanghaiDay(item.AirDate).Equal(today) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// ScheduleLabel 返回剧集相对今日（上海日历日）的短日期标签与是否为今日更新。
+func ScheduleLabel(airDate, now time.Time) (label string, isToday bool) {
+	if airDate.IsZero() {
+		return "今天", true
+	}
+	today := shanghaiDay(now)
+	day := shanghaiDay(airDate)
+	diff := int(day.Sub(today) / (24 * time.Hour))
+	switch diff {
+	case 0:
+		return "今天", true
+	case 1:
+		return "明天", false
+	case 2:
+		return "后天", false
+	default:
+		weekdays := [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+		return fmt.Sprintf("%s %s", day.Format("01-02"), weekdays[day.Weekday()]), false
+	}
+}
+
 type SubjectUpdate struct {
 	SubjectID   int64
 	SubjectName string
+	AirDate     time.Time
 	Episodes    []domain.EpisodeRelease
 }
 
+type subjectDayKey struct {
+	subjectID int64
+	day       string
+}
+
 func Group(items []domain.EpisodeRelease) []SubjectUpdate {
-	bySubject := make(map[int64]int)
+	byKey := make(map[subjectDayKey]int)
 	updates := make([]SubjectUpdate, 0, len(items))
 	for _, item := range items {
-		index, ok := bySubject[item.SubjectID]
+		dayKey := ""
+		if !item.AirDate.IsZero() {
+			dayKey = shanghaiDay(item.AirDate).Format(time.DateOnly)
+		}
+		key := subjectDayKey{subjectID: item.SubjectID, day: dayKey}
+		index, ok := byKey[key]
 		if !ok {
 			index = len(updates)
-			bySubject[item.SubjectID] = index
-			updates = append(updates, SubjectUpdate{SubjectID: item.SubjectID, SubjectName: item.SubjectName})
+			byKey[key] = index
+			updates = append(updates, SubjectUpdate{
+				SubjectID:   item.SubjectID,
+				SubjectName: item.SubjectName,
+				AirDate:     item.AirDate,
+			})
 		}
 		updates[index].Episodes = append(updates[index].Episodes, item)
 	}

@@ -8,8 +8,19 @@ import (
 	"time"
 )
 
-// 未配置任何 UP 时不绘制该块；已配置但尚无数据时仍绘制占位行。
+// QuickView 在托盘悬浮窗中绘制关注的 UP（带 QuickBlock 外框）。
 func (s *ViewModel) QuickView(c *ui.Context, design presentation.ReadingDesign) {
+	s.design = design
+	if s.service == nil || !s.service.Enabled() || len(s.service.UIDs()) == 0 {
+		return
+	}
+	s.design.QuickBlock(c, func() {
+		s.Content(c, design)
+	})
+}
+
+// Content 绘制无外框的关注 UP 列表，供主窗口看板套入 SurfaceCard 复用。
+func (s *ViewModel) Content(c *ui.Context, design presentation.ReadingDesign) {
 	s.design = design
 	if s.service == nil || !s.service.Enabled() {
 		return
@@ -19,33 +30,31 @@ func (s *ViewModel) QuickView(c *ui.Context, design presentation.ReadingDesign) 
 		return
 	}
 	items, _, loading, err := s.service.View()
-	s.design.QuickBlock(c, func() {
-		ui.Column(c).FillWidth().Gap(float32(7)).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-					s.design.QuickTile(c, s.design.Mark, presentation.BilibiliAccent.Tile, presentation.BilibiliAccent.TileInk)
-					ui.Text(c, "关注的 UP").FontSize(s.design.SizeQuickName).FontWeight(600).TextColor(s.design.PanelInk).SingleLine()
-					ui.Box(c).Background(presentation.BilibiliAccent.Tint).Radius(float32(10)).Padding(float32(2), float32(6)).Children(func() {
-						ui.Text(c, fmt.Sprint(len(uids))).FontSize(s.design.SizeQuickTiny).FontWeight(600).TextColor(presentation.BilibiliAccent.Ink).SingleLine()
-					})
+	ui.Column(c).FillWidth().Gap(float32(7)).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+				s.design.QuickTile(c, s.design.Mark, presentation.BilibiliAccent.Tile, presentation.BilibiliAccent.TileInk)
+				ui.Text(c, "关注的 UP").FontSize(s.design.SizeQuickName).FontWeight(600).TextColor(s.design.PanelInk).SingleLine()
+				ui.Box(c).Background(presentation.BilibiliAccent.Tint).Radius(float32(10)).Padding(float32(2), float32(6)).Children(func() {
+					ui.Text(c, fmt.Sprint(len(uids))).FontSize(s.design.SizeQuickTiny).FontWeight(600).TextColor(presentation.BilibiliAccent.Ink).SingleLine()
 				})
-				ui.Spacer(c)
-				if button := s.design.RefreshButton(c, loading, err != nil && len(items) > 0); button.Clicked() && !loading {
-					s.RefreshAsync(true)
-				}
 			})
-			if err != nil {
-				s.design.Notice(c, true, s.design.FriendlyError(err))
-			}
-			for _, item := range items {
-				s.bilibiliRow(c, item)
-			}
-			if len(items) == 0 {
-				for _, uid := range uids {
-					s.bilibiliPlaceholderRow(c, uid)
-				}
+			ui.Spacer(c)
+			if button := s.design.RefreshButton(c, loading, err != nil && len(items) > 0); button.Clicked() && !loading {
+				s.RefreshAsync(true)
 			}
 		})
+		if err != nil {
+			s.design.Notice(c, true, s.design.FriendlyError(err))
+		}
+		for _, item := range items {
+			s.bilibiliRow(c, item)
+		}
+		if len(items) == 0 {
+			for _, uid := range uids {
+				s.bilibiliPlaceholderRow(c, uid)
+			}
+		}
 	})
 }
 

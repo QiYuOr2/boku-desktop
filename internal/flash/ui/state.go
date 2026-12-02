@@ -89,6 +89,17 @@ func (s *State) Reload() {
 	s.loadErr = err
 }
 
+// OnEnter 在主窗口切换到闪念页时刷新本地列表。
+func (s *State) OnEnter() { s.Reload() }
+
+// OnLeave 在切离闪念页或关闭主窗口时清理临时删除确认与提示态。
+func (s *State) OnLeave() {
+	s.confirmDelete = ""
+	s.notice = ""
+	s.noticeWarn = false
+	s.focusDraft = false
+}
+
 func (s *State) Accelerator() string {
 	if s.flashes != nil {
 		return s.flashes.Accelerator()
@@ -165,7 +176,7 @@ func (s *State) setNotice(text string, warn bool) {
 
 func (s *State) commitCapture() {
 	if s.flashes == nil {
-		s.captureNotice = "闪念没有装上"
+		s.captureNotice = "便签没有装上"
 		s.host.Refresh()
 		return
 	}
@@ -191,7 +202,7 @@ func (s *State) commitCapture() {
 
 func (s *State) commit() {
 	if s.flashes == nil {
-		s.setNotice("闪念没有装上", true)
+		s.setNotice("便签没有装上", true)
 		s.host.Refresh()
 		return
 	}

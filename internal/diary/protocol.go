@@ -111,14 +111,15 @@ type PullResponse struct {
 }
 
 type AttachmentRef struct {
-	AttachmentID string    `json:"attachmentId"`
-	OriginalName *string   `json:"originalName,omitempty"`
-	Width        *int      `json:"width,omitempty"`
-	Height       *int      `json:"height,omitempty"`
-	AddedAt      time.Time `json:"addedAt"`
-	MimeType     *string   `json:"mimeType"`
-	SHA256       *string   `json:"sha256,omitempty"`
-	Size         *int64    `json:"size,omitempty"`
+	AttachmentID string         `json:"attachmentId"`
+	OriginalName *string        `json:"originalName,omitempty"`
+	Width        *int           `json:"width,omitempty"`
+	Height       *int           `json:"height,omitempty"`
+	AddedAt      time.Time      `json:"addedAt"`
+	MimeType     *string        `json:"mimeType"`
+	SHA256       *string        `json:"sha256,omitempty"`
+	Size         *int64         `json:"size,omitempty"`
+	Metadata     *PhotoMetadata `json:"metadata,omitempty"`
 }
 
 type DiaryEntryPayload struct {
@@ -430,6 +431,9 @@ func DecodeDiaryEntryPayload(data []byte) (DiaryEntryPayload, error) {
 		if a.Size != nil && (*a.Size <= 0 || *a.Size > MaxAttachmentBytes) {
 			return p, malformed("diary payload: attachment %q size", a.AttachmentID)
 		}
+		if err := a.Metadata.Validate(); err != nil {
+			return p, malformed("diary payload: attachment %q metadata: %v", a.AttachmentID, err)
+		}
 	}
 	return p, nil
 }
@@ -462,6 +466,7 @@ func EntryToPayload(entry Entry) (DiaryEntryPayload, error) {
 			MimeType:     &mimeCopy,
 			SHA256:       att.SHA256,
 			Size:         att.Size,
+			Metadata:     att.Metadata.Normalized(),
 		})
 	}
 	cards := entry.LinkCards
@@ -523,6 +528,7 @@ func EntryFromPayload(entityID string, payload DiaryEntryPayload) (Entry, error)
 			SHA256:       ref.SHA256,
 			Size:         ref.Size,
 			MimeType:     &mimeCopy,
+			Metadata:     ref.Metadata.Normalized(),
 		})
 	}
 	cards := []LinkCard{}

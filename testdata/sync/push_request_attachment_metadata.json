@@ -1,0 +1,49 @@
+{
+  "mutations": [
+    {
+      "mutationId": "0198b000-0000-7000-8000-000000000010",
+      "entityType": "diary_entry",
+      "entityId": "0198b000-0000-7000-8000-0000000000e9",
+      "operation": "upsert",
+      "baseVersion": 0,
+      "payload": {
+        "title": "黄昏",
+        "markdown": "走到江边的时候云散开了。\n\n![](boku-attachment://0198b000-0000-7000-8000-0000000000a9)\n\n晚风很舒服。",
+        "diaryDateKey": "2026-12-01",
+        "createdAt": "2026-12-01T10:00:00Z",
+        "updatedAt": "2026-12-01T10:05:00Z",
+        "tags": [
+          "散步"
+        ],
+        "attachments": [
+          {
+            "attachmentId": "0198b000-0000-7000-8000-0000000000a9",
+            "originalName": "IMG_1024.JPG",
+            "width": 4032,
+            "height": 3024,
+            "mimeType": "image/jpeg",
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "size": 2451200,
+            "addedAt": "2026-12-01T10:01:00Z",
+            "metadata": {
+              "capturedAt": "2026-12-01T09:30:12Z",
+              "place": "杭州市 · 西湖区",
+              "latitude": 30.2594,
+              "longitude": 120.1302,
+              "cameraMake": "Apple",
+              "cameraModel": "iPhone 16 Pro",
+              "lensModel": "iPhone 16 Pro back triple camera 6.765mm f/1.78",
+              "focalLengthMm": 24,
+              "aperture": 1.78,
+              "exposureSeconds": 0.008,
+              "iso": 100
+            }
+          }
+        ],
+        "linkCards": [],
+        "location": null,
+        "weather": null
+      }
+    }
+  ]
+}

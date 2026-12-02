@@ -82,3 +82,50 @@ func TestApplyFormat(t *testing.T) {
 		t.Fatalf("heading prefix: got %q", out)
 	}
 }
+
+func TestAttachmentInlineParsingAndReferenceHelpers(t *testing.T) {
+	idA := "0198b000-0000-7000-8000-0000000000a1"
+	idB := "0198b000-0000-7000-8000-0000000000a2"
+
+	md := InsertAttachmentRef("第一段", idA)
+	if md != "第一段\n\n![](boku-attachment://"+idA+")\n" {
+		t.Fatalf("InsertAttachmentRef mismatch: %q", md)
+	}
+
+	doc := "开头\n\n![夕阳](boku-attachment://" + idA + ")\n\n```\n![](boku-attachment://" + idB + ")\n```\n\n结尾"
+	segs := SplitBodySegments(doc)
+	if len(segs) != 3 {
+		t.Fatalf("expected 3 segments, got %d: %+v", len(segs), segs)
+	}
+	if segs[1].AttachmentID != idA || segs[1].Alt != "夕阳" {
+		t.Fatalf("unexpected attachment segment: %+v", segs[1])
+	}
+	refs := ReferencedAttachmentIDs(doc)
+	if !refs[idA] || refs[idB] {
+		t.Fatalf("unexpected referenced ids: %+v", refs)
+	}
+	if got := Summary(doc, 180); got == "" || got != "开头 夕阳 结尾" {
+		t.Fatalf("summary leaked or mismatch: %q", got)
+	}
+
+	cleaned := RemoveAttachmentRef(doc, idA)
+	if ReferencedAttachmentIDs(cleaned)[idA] {
+		t.Fatalf("expected idA removed: %q", cleaned)
+	}
+	if !stringsContains(cleaned, idB) {
+		t.Fatalf("expected fenced code block untouched: %q", cleaned)
+	}
+}
+
+func stringsContains(s, sub string) bool {
+	return len(sub) == 0 || (len(s) >= len(sub) && indexOf(s, sub) >= 0)
+}
+
+func indexOf(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}

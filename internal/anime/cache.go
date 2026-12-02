@@ -14,7 +14,7 @@ import (
 	"boku/internal/platform/atomicfile"
 )
 
-const cacheVersion = 2
+const cacheVersion = 3
 
 // Cache 持有动画功能短期的磁盘缓存。它与设置刻意分离：剧集是取回的数据而非用户选择，
 // 且只有文件中标注的上海日期可用。
@@ -56,8 +56,16 @@ func (c *Cache) Load(day string) ([]domain.EpisodeRelease, map[int64][]byte, tim
 	if saved.FetchedAt.IsZero() {
 		return nil, nil, time.Time{}, false, fmt.Errorf("decode animation cache: missing fetchedAt")
 	}
+	loc := shanghai()
+	dayStart, err := time.ParseInLocation(time.DateOnly, day, loc)
+	if err != nil {
+		return nil, nil, time.Time{}, false, fmt.Errorf("decode animation cache: invalid day")
+	}
+	dayEnd := dayStart.AddDate(0, 0, 1+upcomingDays)
 	for _, release := range saved.Releases {
-		if release.SubjectID <= 0 || release.EpisodeID <= 0 || strings.TrimSpace(release.SubjectName) == "" || release.AirDate.In(shanghai()).Format(time.DateOnly) != day {
+		air := release.AirDate.In(loc)
+		airDay := time.Date(air.Year(), air.Month(), air.Day(), 0, 0, 0, 0, loc)
+		if release.SubjectID <= 0 || release.EpisodeID <= 0 || strings.TrimSpace(release.SubjectName) == "" || airDay.Before(dayStart) || !airDay.Before(dayEnd) {
 			return nil, nil, time.Time{}, false, fmt.Errorf("decode animation cache: invalid release")
 		}
 	}

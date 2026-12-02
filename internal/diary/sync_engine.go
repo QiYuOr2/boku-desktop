@@ -421,7 +421,7 @@ func (e *SyncEngine) ResolveConflictKeepLocalAsNew(ctx context.Context, entityID
 	copyEntry.ID = newID
 	copyEntry.DeletedAt = nil
 	copyEntry.SyncVersion = 0
-	saved, err := e.store.Save(copyEntry, nil, nil, e.now())
+	saved, err := e.store.Save(copyEntry, nil, nil, e.now().Local())
 	if err != nil {
 		return "", err
 	}

@@ -1,0 +1,77 @@
+package presentation
+
+import "github.com/egoist/mygo/ui"
+
+// AppRailWidth 是主窗口左侧窄图标一级导航栏的固定宽度（4px 栅格）。
+const AppRailWidth float32 = 56
+
+// RailItem 描述窄图标一级导航栏中的一个目标入口。
+type RailItem struct {
+	Target PageTarget
+	Label  string
+	Mark   *ui.SVG
+}
+
+// AppRail 绘制主窗口左侧 56px 窄图标导航栏：上方主功能组 + 底部固定组，
+// 图标遵循 24×24 透明框内 18px 尺寸，选中项使用品牌绿实底 + ColorOnBrand。
+func AppRail(c *ui.Context, active PageTarget, primary []RailItem, bottom []RailItem, onSelect func(PageTarget)) {
+	ui.Column(c).
+		Width(AppRailWidth).
+		FillHeight().
+		Shrink(0).
+		Background(ColorSidebar).
+		BorderWidth(0, 1, 0, 0).
+		BorderColor(ColorBorder).
+		Padding(float32(12), float32(8)).
+		AlignItems(ui.Center).
+		Gap(float32(6)).
+		Children(func() {
+			for _, item := range primary {
+				if railButton(c, item, item.Target == active) && onSelect != nil {
+					onSelect(item.Target)
+				}
+			}
+			ui.Spacer(c)
+			for _, item := range bottom {
+				if railButton(c, item, item.Target == active) && onSelect != nil {
+					onSelect(item.Target)
+				}
+			}
+		})
+}
+
+func railButton(c *ui.Context, item RailItem, selected bool) bool {
+	c.Key("rail-" + string(item.Target))
+	btn := ui.ButtonBase(c).
+		Label(item.Label).
+		Tooltip(item.Label).
+		Size(float32(40), float32(40)).
+		Radius(RadiusField).
+		Focusable().
+		Role(ui.RoleTab).
+		Selected(selected).
+		Center().
+		Cursor(ui.CursorPointer)
+	ink := ColorTextMuted
+	switch {
+	case selected:
+		btn.Background(ColorBrand)
+		ink = ColorOnBrand
+	case btn.Pressed():
+		btn.Background(ColorActive)
+		ink = ColorText
+	case btn.Hovered() || btn.Focused():
+		btn.Background(ColorHover)
+		ink = ColorText
+	}
+	btn.Children(func() {
+		if item.Mark != nil {
+			ui.Box(c).Size(IconBoxSize, IconBoxSize).Center().Children(func() {
+				ui.Icon(c, item.Mark).Size(IconGlyphSize, IconGlyphSize).TextColor(ink)
+			})
+		} else {
+			ui.Text(c, item.Label).FontSize(SizeSmall).FontWeight(600).TextColor(ink).SingleLine()
+		}
+	})
+	return btn.Clicked()
+}

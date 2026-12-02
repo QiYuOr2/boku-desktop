@@ -19,6 +19,7 @@ func TestMarksAreSVGDocuments(t *testing.T) {
 		"Command":    Command(),
 		"Return":     Return(),
 		"Live":       Live(),
+		"Sliders":    Sliders(),
 	}
 	for name, data := range marks {
 		t.Run(name, func(t *testing.T) {

@@ -37,8 +37,19 @@ type Panel struct {
 	controllers []gamepad.Pad
 }
 
-// Draw 绘制区块的一帧。本系统上不记录数据的记录器不绘制任何内容。
+// Draw 绘制区块的一帧（默认完整模式套 QuickBlock）。本系统上不记录数据的记录器不绘制任何内容。
 func (p *Panel) Draw(c *ui.Context, recorder *playtime.Recorder) {
+	if p == nil || recorder == nil || !recorder.Available() {
+		return
+	}
+	presentation.QuickBlock(c, func() {
+		p.DrawFull(c, recorder)
+	})
+}
+
+// DrawCompact 绘制 320pt 托盘悬浮窗专用的紧凑摘要态：仅展示今日总时长、24h 时刻条、
+// 手柄电量与跳转主窗口完整统计的入口，不再在窄浮窗中塞入日/周/月切换。
+func (p *Panel) DrawCompact(c *ui.Context, recorder *playtime.Recorder, openFull func()) {
 	if p == nil || recorder == nil || !recorder.Available() {
 		return
 	}
@@ -52,17 +63,42 @@ func (p *Panel) Draw(c *ui.Context, recorder *playtime.Recorder) {
 					p.controllersRow(c)
 				})
 				ui.Spacer(c)
-				spanSwitch(c, &p.span)
+				if openFull != nil {
+					if btn := presentation.WordButton(c, "统计"); btn.Clicked() {
+						openFull()
+					}
+				}
 			})
-			switch p.span {
-			case 1:
-				p.week(c, sessions, now)
-			case 2:
-				p.drawMonth(c, sessions, now)
-			default:
-				p.today(c, sessions, now)
-			}
+			p.today(c, sessions, now)
 		})
+	})
+}
+
+// DrawFull 绘制无外框的完整游戏时长统计（日 / 周 / 月切换、热力图与柱状图），
+// 供主窗口看板在单层 SurfaceCard 中承载。
+func (p *Panel) DrawFull(c *ui.Context, recorder *playtime.Recorder) {
+	if p == nil || recorder == nil || !recorder.Available() {
+		return
+	}
+	now := time.Now()
+	sessions := recorder.Sessions()
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "游戏时长").FontSize(presentation.SizeQuickName).FontWeight(600).TextColor(presentation.PanelInk).SingleLine()
+				p.controllersRow(c)
+			})
+			ui.Spacer(c)
+			spanSwitch(c, &p.span)
+		})
+		switch p.span {
+		case 1:
+			p.week(c, sessions, now)
+		case 2:
+			p.drawMonth(c, sessions, now)
+		default:
+			p.today(c, sessions, now)
+		}
 	})
 }
 

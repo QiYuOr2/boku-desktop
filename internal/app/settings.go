@@ -68,12 +68,12 @@ func (s *State) settingsPages() []*settingsPage {
 		pages = append(pages, &settingsPage{kind: sectionDiary, name: "日记", mark: s.diaryMark, build: s.diarySection})
 	}
 	if s.flashUI != nil {
-		pages = append(pages, &settingsPage{kind: sectionFlash, name: "闪念", mark: s.flashMark, build: s.flashSection})
+		pages = append(pages, &settingsPage{kind: sectionFlash, name: "便签", mark: s.flashMark, build: s.flashSection})
 	}
 	return append(pages,
 		&settingsPage{kind: sectionAnime, name: "动画", mark: s.tvMark, build: s.animeSection},
 		&settingsPage{kind: sectionBilibili, name: "B站", mark: s.bilibiliMark, build: s.bilibiliSection},
-		&settingsPage{kind: sectionQuickLayout, name: "面板布局", mark: s.layoutMark, build: s.layoutUI.SettingsView},
+		&settingsPage{kind: sectionQuickLayout, name: "悬浮窗布局", mark: s.layoutMark, build: s.layoutUI.SettingsView},
 		&settingsPage{kind: sectionGeneral, name: "通用", mark: s.settingsMark, build: s.generalSection},
 		&settingsPage{kind: sectionAbout, name: "关于", mark: s.infoMark, build: s.aboutSection},
 	)
@@ -87,59 +87,32 @@ func (s *State) animeSection(c *ui.Context, head *ui.Handle) {
 	s.animeUI.SettingsView(c, head, s.readingDesign(s.tvMark))
 }
 
-// openSettings 显示设置窗口，首次调用时创建它。
-func (s *State) openSettings() {
-	s.syncActivationPolicy()
-	s.RefreshSelectionAccess()
-	if s.settingsWindow != nil {
-		s.settingsWindow.Show()
-		s.settingsWindow.Focus()
-		return
+// RefreshAutostart 让偏好设置区向平台重读一次开机自启状态。
+func (s *State) RefreshAutostart() {
+	if s.preferencesUI != nil {
+		s.preferencesUI.RefreshAutostart()
 	}
-	s.credentialUI.LoadCredentials()
-	if s.diaryUI != nil {
-		s.diaryUI.ReloadSyncSettings()
-	}
-	window := mygo.NewWindow(mygo.WindowOptions{
-		Title:     appName + " 设置",
-		Width:     settingsWidth,
-		Height:    settingsHeight,
-		MinWidth:  settingsWidth,
-		MinHeight: 420,
-		Content:   ui.View(s.settingsView),
-	})
-	s.settingsWindow = window
-	s.syncActivationPolicy()
-	window.OnFocus(func() { s.RefreshSelectionAccess() })
-	window.OnClosed(func() {
-		if s.settingsWindow == window {
-			s.settingsWindow = nil
-			s.syncActivationPolicy()
-		}
-	})
 }
 
-// settingsView 构建设置窗口：命名各分区的侧栏、承载这些分区的页面，以及底部的版本号。
-//
-// 窗口不绘制自己的标题栏：系统标题栏已经命名了它，窗口内再重复一次就是第二个标题。
-func (s *State) settingsView(c *ui.Context) {
-	s.useDesign(c)
-	presentation.WindowFrame(c).Children(func() {
-		ui.Row(c).FillWidth().Grow(1).AlignItems(ui.Stretch).Children(func() {
-			s.settingsSidebar(c)
-			ui.Column(c).Fill().Grow(1).Background(presentation.ColorCanvas).Children(func() {
-				// 页面占满列剩余空间并在其中滚动：尺寸由内容决定的滚动容器没有可滚动的余地。
-				body := ui.Scroll(c).FillWidth().Grow(1).TrackScroll(&s.settingsScroll)
-				body.Children(func() {
-					presentation.Content(c, false, func() {
-						s.settingsPageContent(c, body)
-					})
+// openSettings 在统一主窗口中打开设置页。
+func (s *State) openSettings() {
+	s.openMainPage(presentation.PageSettings)
+}
+
+// settingsPageView 构建可嵌入统一主窗口右侧的设置页：左侧 156px 分区侧栏 + 右侧滚动设置画布。
+// 版本信息位于「关于」分区内，不再重复绘制独立底栏。
+func (s *State) settingsPageView(c *ui.Context) {
+	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(presentation.ColorCanvas).Children(func() {
+		s.settingsSidebar(c)
+		ui.Column(c).Fill().Grow(1).Background(presentation.ColorCanvas).Children(func() {
+			body := ui.Scroll(c).FillWidth().Grow(1).TrackScroll(&s.settingsScroll)
+			body.Children(func() {
+				presentation.Content(c, false, func() {
+					s.settingsPageContent(c, body)
 				})
 			})
 		})
-		presentation.Footer(c, s.versionLine())
 	})
-	s.updateCheckDialogView(c)
 }
 
 func (s *State) settingsPageContent(c *ui.Context, body ui.Element) {
@@ -403,13 +376,19 @@ func (s *State) aboutSection(c *ui.Context, head *ui.Handle) {
 	})
 }
 
-// dataPath 是应用存放文件的位置，取不到时返回一行说明。
+// dataPath 是应用存放文件的位置，取不到时返回一行说明。路径在进程生命周期内不变，缓存一次避免每帧查系统 API。
 func (s *State) dataPath() string {
+	if s.dataDirLoaded {
+		return s.dataDir
+	}
+	s.dataDirLoaded = true
 	path, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil || strings.TrimSpace(path) == "" {
-		return "本机用户目录"
+		s.dataDir = "本机用户目录"
+		return s.dataDir
 	}
-	return path
+	s.dataDir = path
+	return s.dataDir
 }
 
 func (s *State) revealDataPath() {

@@ -102,6 +102,8 @@ type Deps struct {
 	AppearanceStore        AppearanceStore
 	QuickWindowLayout      *preferences.QuickWindowLayout
 	QuickWindowLayoutStore preferences.LayoutStore
+	DashboardLayout        *preferences.DashboardLayout
+	DashboardLayoutStore   preferences.LayoutStore
 	// ApplyAppearance 把所选外观交给桌面，使标题栏、菜单和系统绘制的窗口边框与 Boku 的绘制一致。
 	// 无桌面的测试里它为 nil。
 	ApplyAppearance func(AppearanceMode)
@@ -147,81 +149,91 @@ type BilibiliService interface {
 
 // State 是整个表现层状态，仅在主线程读写。
 type State struct {
-	app               *mygo.Application
-	panelService      *panel.Panels
-	panelUI           *panelui.State
-	animeService      AnimeService
-	bilibiliService   BilibiliService
-	animeUI           *animeui.ViewModel
-	bilibiliUI        *bilibiliui.ViewModel
-	secretService     *credential.Secrets
-	credentialUI      *credentialui.State
-	clipboard         *clipboard.Clipboard
-	playtime          *playtime.Recorder
-	playtimePanel     *playtimeui.Panel
-	clipboardUI       *clipboardui.State
-	translate         *translate.Translate
-	translationUI     *translateui.State
-	flashUI           *flashui.State
-	diaryUI           *diaryui.State
-	liveUI            *liveui.State
-	liveMark          *ui.SVG
-	version           string
-	quit              func()
-	appearance        *Appearance
-	appearanceStore   AppearanceStore
-	applyAppearance   func(AppearanceMode)
-	popoverAppearance PopoverAppearance
-	preferencesUI     *preferencesui.State
-	layoutUI          *preferencesui.LayoutState
-	quickWindowLayout *preferences.QuickWindowLayout
-	layoutMark        *ui.SVG
-	updates           UpdateService
-	notifier          desktopNotifier
-	updateUI          *updateui.State
-	dark              bool
-	systemDark        bool
-	trayIcon          []byte
-	deepseekMark      *ui.SVG
-	gaugeMark         *ui.SVG
-	tvMark            *ui.SVG
-	bilibiliMark      *ui.SVG
-	chevronRightMark  *ui.SVG
-	clipboardMark     *ui.SVG
-	refreshMark       *ui.SVG
-	historyText       *ui.SVG
-	historyImage      *ui.SVG
-	historyLink       *ui.SVG
-	historyCode       *ui.SVG
-	settingsMark      *ui.SVG
-	quitMark          *ui.SVG
-	diaryMark         *ui.SVG
-	flashMark         *ui.SVG
-	screenshotMark    *ui.SVG
-	qrMark            *ui.SVG
-	copyMark          *ui.SVG
-	pinMark           *ui.SVG
-	closeMark         *ui.SVG
-	translationMark   *ui.SVG
-	keyMark           *ui.SVG
-	infoMark          *ui.SVG
-	tray              *mygo.Tray
-	panel             *mygo.Window
-	panelPopover      bool
-	panelInjectedDark bool
-	settingsWindow    *mygo.Window
-	historyWindow     *mygo.Window
-	flashCapture      *mygo.Window
-	flashHistory      *mygo.Window
-	diaryWindow       *mygo.Window
-	ownServices       func() error
-	panelStatus       string
-	settingsScroll    ui.ScrollState
-	settingsSection   settingsSectionKind
-	settingsReveal    *settingsSectionKind
-	settingsAiming    bool
-	settingsAimAt     settingsSectionKind
-	settingsRoom      float32
+	app                  *mygo.Application
+	panelService         *panel.Panels
+	panelUI              *panelui.State
+	animeService         AnimeService
+	bilibiliService      BilibiliService
+	animeUI              *animeui.ViewModel
+	bilibiliUI           *bilibiliui.ViewModel
+	secretService        *credential.Secrets
+	credentialUI         *credentialui.State
+	clipboard            *clipboard.Clipboard
+	playtime             *playtime.Recorder
+	playtimePanel        *playtimeui.Panel
+	clipboardUI          *clipboardui.State
+	translate            *translate.Translate
+	translationUI        *translateui.State
+	flashUI              *flashui.State
+	diaryUI              *diaryui.State
+	liveUI               *liveui.State
+	liveMark             *ui.SVG
+	version              string
+	quit                 func()
+	appearance           *Appearance
+	appearanceStore      AppearanceStore
+	applyAppearance      func(AppearanceMode)
+	popoverAppearance    PopoverAppearance
+	preferencesUI        *preferencesui.State
+	layoutUI             *preferencesui.LayoutState
+	quickWindowLayout    *preferences.QuickWindowLayout
+	dashboardLayout      *preferences.DashboardLayout
+	dashboardLayoutStore preferences.LayoutStore
+	dashboardEditing     bool
+	dashboardDraggingID  string
+	dashboardGridWidth   float32
+	dashboardStatus      string
+	dashboardScrolls     map[string]*ui.ScrollState
+	layoutMark           *ui.SVG
+	slidersMark          *ui.SVG
+	gripMark             *ui.SVG
+	eyeOffMark           *ui.SVG
+	updates              UpdateService
+	notifier             desktopNotifier
+	updateUI             *updateui.State
+	dark                 bool
+	systemDark           bool
+	trayIcon             []byte
+	deepseekMark         *ui.SVG
+	gaugeMark            *ui.SVG
+	tvMark               *ui.SVG
+	bilibiliMark         *ui.SVG
+	chevronRightMark     *ui.SVG
+	clipboardMark        *ui.SVG
+	refreshMark          *ui.SVG
+	historyText          *ui.SVG
+	historyImage         *ui.SVG
+	historyLink          *ui.SVG
+	historyCode          *ui.SVG
+	settingsMark         *ui.SVG
+	quitMark             *ui.SVG
+	diaryMark            *ui.SVG
+	flashMark            *ui.SVG
+	screenshotMark       *ui.SVG
+	qrMark               *ui.SVG
+	copyMark             *ui.SVG
+	pinMark              *ui.SVG
+	closeMark            *ui.SVG
+	translationMark      *ui.SVG
+	keyMark              *ui.SVG
+	infoMark             *ui.SVG
+	tray                 *mygo.Tray
+	panel                *mygo.Window
+	panelPopover         bool
+	panelInjectedDark    bool
+	mainWindow           *mygo.Window
+	mainPage             presentation.PageTarget
+	flashCapture         *mygo.Window
+	ownServices          func() error
+	panelStatus          string
+	settingsScroll       ui.ScrollState
+	settingsSection      settingsSectionKind
+	settingsReveal       *settingsSectionKind
+	settingsAiming       bool
+	settingsAimAt        settingsSectionKind
+	settingsRoom         float32
+	dataDir              string
+	dataDirLoaded        bool
 }
 
 // RegionCapture 是 App 自有选区选择器背后的窄平台边界。
@@ -368,6 +380,10 @@ func New(app *mygo.Application, deps Deps) (*State, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: parse the layout mark: %w", err)
 	}
+	slidersMark, err := ui.ParseSVG(assets.Sliders())
+	if err != nil {
+		return nil, fmt.Errorf("app: parse the sliders mark: %w", err)
+	}
 	eyeMark, err := ui.ParseSVG(assets.Eye())
 	if err != nil {
 		return nil, fmt.Errorf("app: parse the eye mark: %w", err)
@@ -400,55 +416,64 @@ func New(app *mygo.Application, deps Deps) (*State, error) {
 	if quickLayout == nil {
 		quickLayout = preferences.NewQuickWindowLayout()
 	}
+	dashboardLayout := deps.DashboardLayout
+	if dashboardLayout == nil {
+		dashboardLayout = preferences.NewDashboardLayout()
+	}
 	state := &State{
-		app:               app,
-		panelService:      deps.Panels,
-		animeService:      deps.Anime,
-		bilibiliService:   deps.Bilibili,
-		animeUI:           animeui.New(deps.Anime),
-		bilibiliUI:        bilibiliui.New(deps.Bilibili),
-		secretService:     deps.Secrets,
-		clipboard:         deps.Clipboard,
-		playtime:          deps.Playtime,
-		playtimePanel:     &playtimeui.Panel{},
-		translate:         deps.Translate,
-		ownServices:       deps.RegisterOwnServices,
-		version:           deps.Version,
-		quit:              deps.Quit,
-		appearance:        appearance,
-		appearanceStore:   deps.AppearanceStore,
-		applyAppearance:   deps.ApplyAppearance,
-		popoverAppearance: deps.PopoverAppearance,
-		updates:           deps.Updates,
-		notifier:          mygoNotifier{},
-		dark:              appearance.Dark(false),
-		trayIcon:          trayIcon,
-		deepseekMark:      deepseekMark,
-		gaugeMark:         gaugeMark,
-		tvMark:            tvMark,
-		bilibiliMark:      bilibiliMark,
-		chevronRightMark:  chevronRightMark,
-		clipboardMark:     clipMark,
-		refreshMark:       refreshMark,
-		historyText:       historyText,
-		historyImage:      historyImage,
-		historyLink:       historyLink,
-		historyCode:       historyCode,
-		settingsMark:      settingsMark,
-		quitMark:          quitMark,
-		diaryMark:         diaryMark,
-		flashMark:         flashMark,
-		screenshotMark:    screenshotMark,
-		qrMark:            qrMark,
-		copyMark:          copyMark,
-		pinMark:           pinMark,
-		closeMark:         closeMark,
-		translationMark:   translationMark,
-		liveMark:          liveMark,
-		keyMark:           keyMark,
-		infoMark:          infoMark,
-		layoutMark:        layoutMark,
-		quickWindowLayout: quickLayout,
+		app:                  app,
+		panelService:         deps.Panels,
+		animeService:         deps.Anime,
+		bilibiliService:      deps.Bilibili,
+		animeUI:              animeui.New(deps.Anime),
+		bilibiliUI:           bilibiliui.New(deps.Bilibili),
+		secretService:        deps.Secrets,
+		clipboard:            deps.Clipboard,
+		playtime:             deps.Playtime,
+		playtimePanel:        &playtimeui.Panel{},
+		translate:            deps.Translate,
+		ownServices:          deps.RegisterOwnServices,
+		version:              deps.Version,
+		quit:                 deps.Quit,
+		appearance:           appearance,
+		appearanceStore:      deps.AppearanceStore,
+		applyAppearance:      deps.ApplyAppearance,
+		popoverAppearance:    deps.PopoverAppearance,
+		updates:              deps.Updates,
+		notifier:             mygoNotifier{},
+		dark:                 appearance.Dark(false),
+		trayIcon:             trayIcon,
+		deepseekMark:         deepseekMark,
+		gaugeMark:            gaugeMark,
+		tvMark:               tvMark,
+		bilibiliMark:         bilibiliMark,
+		chevronRightMark:     chevronRightMark,
+		clipboardMark:        clipMark,
+		refreshMark:          refreshMark,
+		historyText:          historyText,
+		historyImage:         historyImage,
+		historyLink:          historyLink,
+		historyCode:          historyCode,
+		settingsMark:         settingsMark,
+		quitMark:             quitMark,
+		diaryMark:            diaryMark,
+		flashMark:            flashMark,
+		screenshotMark:       screenshotMark,
+		qrMark:               qrMark,
+		copyMark:             copyMark,
+		pinMark:              pinMark,
+		closeMark:            closeMark,
+		translationMark:      translationMark,
+		liveMark:             liveMark,
+		keyMark:              keyMark,
+		infoMark:             infoMark,
+		layoutMark:           layoutMark,
+		slidersMark:          slidersMark,
+		gripMark:             gripMark,
+		eyeOffMark:           eyeOffMark,
+		quickWindowLayout:    quickLayout,
+		dashboardLayout:      dashboardLayout,
+		dashboardLayoutStore: deps.DashboardLayoutStore,
 	}
 	// 更新服务在 State 之前构建，因此在这里一次性安装它的变更监听器，在任何人索要检查之前：
 	// 没有监听器的服务是一行永远不会重绘的行。
@@ -602,6 +627,8 @@ func (s *State) featureHost() presentation.Host {
 		SetStatus: func(text string) {
 			s.panelStatus = text
 		},
+		Navigate:            s.openMainPage,
+		OpenSettingsSection: s.openSettingsSectionByName,
 	}
 }
 
@@ -617,24 +644,12 @@ func (s *State) refresh(after func()) {
 		s.panel.Update(refreshCallback(after))
 		after = nil
 	}
-	if s.settingsWindow != nil {
-		s.settingsWindow.Update(refreshCallback(after))
-		after = nil
-	}
-	if s.historyWindow != nil {
-		s.historyWindow.Update(refreshCallback(after))
+	if s.mainWindow != nil {
+		s.mainWindow.Update(refreshCallback(after))
 		after = nil
 	}
 	if s.flashCapture != nil {
 		s.flashCapture.Update(refreshCallback(after))
-		after = nil
-	}
-	if s.flashHistory != nil {
-		s.flashHistory.Update(refreshCallback(after))
-		after = nil
-	}
-	if s.diaryWindow != nil {
-		s.diaryWindow.Update(refreshCallback(after))
 		after = nil
 	}
 	if s.translationUI != nil && s.translationUI.Repaint(refreshCallback(after)) {
@@ -658,23 +673,21 @@ func refreshCallback(after func()) func() {
 	return func() {}
 }
 
-// menu 是托盘菜单：托盘 App 的唯一出口，它没有主窗口可关。
+// menu 是托盘右键菜单：同时提供统一主窗口、托盘面板与高频快捷动作。
 func (s *State) menu() *mygo.Menu {
 	items := []*mygo.MenuItem{
-		{Label: "打开 " + appName, Click: func(*mygo.MenuItem, *mygo.Window) { s.Toggle() }},
-		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { s.openSettings() }},
+		{Label: "打开主窗口", Click: func(*mygo.MenuItem, *mygo.Window) { s.openMainWindow() }},
+		{Label: "打开面板", Click: func(*mygo.MenuItem, *mygo.Window) { s.Toggle() }},
+	}
+	if s.flashUI != nil {
+		items = append(items, &mygo.MenuItem{Label: "记一条便签", Click: func(*mygo.MenuItem, *mygo.Window) { s.openFlashCapture() }})
 	}
 	if s.diaryUI != nil {
 		items = append(items, &mygo.MenuItem{Label: "日记", Click: func(*mygo.MenuItem, *mygo.Window) { s.openDiary() }})
 	}
-	if s.flashUI != nil {
-		items = append(items,
-			&mygo.MenuItem{Label: "记一条闪念", Click: func(*mygo.MenuItem, *mygo.Window) { s.openFlashCapture() }},
-			&mygo.MenuItem{Label: "闪念历史", Click: func(*mygo.MenuItem, *mygo.Window) { s.openFlashHistory() }},
-		)
-	}
+	items = append(items, &mygo.MenuItem{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { s.openSettings() }})
 	// 就绪的更新在此赢得一行，位于设置与出口之间：菜单是应用被别的窗口挡住时唯一可达的地方。
-	// 其它状态都不配一行——在四行菜单里，一个永远无事可做的条目只是噪音。
+	// 其它状态都不配一行——在短菜单里，一个永远无事可做的条目只是噪音。
 	items = append(items, s.updateMenuItems()...)
 	items = append(items,
 		mygo.Separator(),
@@ -704,12 +717,13 @@ func (s *State) Toggle() {
 	s.Open()
 }
 
-// Activate 把快捷窗口带到前台：这是应用第二次启动所请求的，因为运行中的实例拥有托盘、自身没有窗口可抬起。
-// 已打开的窗口被聚焦而非再次打开，因此第二次启动不会留下两个窗口。
-//
-// 尚不存在的托盘没有任何东西可作锚点：MyGo 的 NewFlyout 拒绝无托盘或父窗口的 flyout，
-// 而在应用仍在启动时到来的第二次启动没有东西可显示。
+// Activate 在二次启动或 macOS 重新激活时响应：主窗口已打开时前置主窗口，否则呼出托盘悬浮窗。
 func (s *State) Activate() {
+	if s.mainWindow != nil {
+		s.mainWindow.Show()
+		s.mainWindow.Focus()
+		return
+	}
 	if s.tray == nil {
 		return
 	}
@@ -895,20 +909,13 @@ func (s *State) clipboardBottom(c *ui.Context) {
 	s.clipboardRegion(c)
 }
 
-// flyoutActions 是快捷窗口的页脚：用户始终能从这里做的事。每个按钮都带标签供悬停指针与辅助技术使用。
+// flyoutActions 是快捷窗口精简后的底栏：打开主窗口 / 识别二维码 / 截图翻译 / 退出。
+// 日记、闪念与设置均统一收口至主窗口左侧 Rail，避免 320pt 窄底栏堆叠过多图标。
 func (s *State) flyoutActions(c *ui.Context) {
 	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(4)).Children(func() {
-		if s.diaryUI != nil {
-			if button := presentation.QuietIconButton(c, s.diaryMark, "日记"); button.Clicked() {
-				slog.Info("diary button clicked", "event", "diary_opened", "source", "quick_window")
-				s.openDiary()
-			}
-		}
-		if s.flashUI != nil {
-			if button := presentation.QuietIconButton(c, s.flashMark, "闪念"); button.Clicked() {
-				slog.Info("flash button clicked", "event", "flash_history_opened", "source", "quick_window")
-				s.openFlashHistory()
-			}
+		if button := presentation.QuietIconButton(c, s.layoutMark, "打开主窗口"); button.Clicked() {
+			slog.Info("main window button clicked", "event", "main_window_opened", "source", "quick_window")
+			s.openMainWindow()
 		}
 		if s.translationUI.HasScreenshot() {
 			if button := presentation.QuietIconButton(c, s.qrMark, "识别二维码"); button.Clicked() {
@@ -919,10 +926,6 @@ func (s *State) flyoutActions(c *ui.Context) {
 				slog.Info("screenshot translation button clicked", "event", "screenshot_translation_requested", "source", "quick_window")
 				s.translationUI.StartScreenshotTranslation()
 			}
-		}
-		if button := presentation.QuietIconButton(c, s.settingsMark, "设置"); button.Clicked() {
-			slog.Info("settings button clicked", "event", "settings_opened", "source", "quick_window")
-			s.openSettings()
 		}
 		if button := presentation.QuietIconButton(c, s.quitMark, "退出"); button.Clicked() {
 			slog.Info("quit button clicked", "event", "quit_requested", "source", "quick_window")
