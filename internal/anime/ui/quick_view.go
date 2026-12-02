@@ -40,9 +40,45 @@ func (s *ViewModel) Content(c *ui.Context, design presentation.ReadingDesign, sh
 	s.renderList(c, items, loading, err, "动画更新", showEmpty, true)
 }
 
+// ContentHeader 绘制主窗口看板动画更新卡片的固定标题行，避免随列表一起滚动。
+func (s *ViewModel) ContentHeader(c *ui.Context, design presentation.ReadingDesign) {
+	s.design = design
+	if s.service == nil || !s.service.Enabled() || s.service.Username() == "" {
+		return
+	}
+	items, _, loading, err := s.service.View()
+	updates := Group(items)
+	s.renderHeader(c, "动画更新", updates, len(items), loading, err, time.Now())
+}
+
+// ContentList 绘制主窗口看板动画更新卡片的可滚动主体（错误提示、空态、排期行），不含标题行。
+func (s *ViewModel) ContentList(c *ui.Context, design presentation.ReadingDesign, showEmpty bool) {
+	s.design = design
+	if s.service == nil || !s.service.Enabled() || s.service.Username() == "" {
+		return
+	}
+	items, _, loading, err := s.service.View()
+	if len(items) == 0 && !loading && !showEmpty {
+		return
+	}
+	now := time.Now()
+	updates := Group(items)
+	ui.Column(c).FillWidth().Gap(float32(8)).Children(func() {
+		s.renderBody(c, updates, loading, err, showEmpty, true, now)
+	})
+}
+
 func (s *ViewModel) renderList(c *ui.Context, items []domain.EpisodeRelease, loading bool, err error, heading string, showEmpty bool, showDate bool) {
 	now := time.Now()
 	updates := Group(items)
+
+	ui.Column(c).FillWidth().Gap(float32(8)).Children(func() {
+		s.renderHeader(c, heading, updates, len(items), loading, err, now)
+		s.renderBody(c, updates, loading, err, showEmpty, showDate, now)
+	})
+}
+
+func (s *ViewModel) renderHeader(c *ui.Context, heading string, updates []SubjectUpdate, rawCount int, loading bool, err error, now time.Time) {
 	hasToday := false
 	for _, update := range updates {
 		if _, isToday := ScheduleLabel(update.AirDate, now); isToday {
@@ -50,42 +86,42 @@ func (s *ViewModel) renderList(c *ui.Context, items []domain.EpisodeRelease, loa
 			break
 		}
 	}
-
-	ui.Column(c).FillWidth().Gap(float32(8)).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-				s.design.QuickTile(c, s.design.Mark, presentation.AnimeAccent.Tile, presentation.AnimeAccent.TileInk)
-				ui.Text(c, heading).FontSize(s.design.SizeQuickName).FontWeight(600).TextColor(s.design.PanelInk).SingleLine()
-				badgeBg := presentation.ColorMuted
-				badgeInk := presentation.ColorTextMuted
-				if hasToday {
-					badgeBg = presentation.AnimeAccent.Tint
-					badgeInk = presentation.AnimeAccent.Ink
-				}
-				ui.Box(c).Background(badgeBg).Radius(float32(10)).Padding(float32(2), float32(6)).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d", len(updates))).FontSize(s.design.SizeQuickTiny).FontWeight(600).TextColor(badgeInk).SingleLine()
-				})
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+			s.design.QuickTile(c, s.design.Mark, presentation.AnimeAccent.Tile, presentation.AnimeAccent.TileInk)
+			ui.Text(c, heading).FontSize(s.design.SizeQuickName).FontWeight(600).TextColor(s.design.PanelInk).SingleLine()
+			badgeBg := presentation.ColorMuted
+			badgeInk := presentation.ColorTextMuted
+			if hasToday {
+				badgeBg = presentation.AnimeAccent.Tint
+				badgeInk = presentation.AnimeAccent.Ink
+			}
+			ui.Box(c).Background(badgeBg).Radius(float32(10)).Padding(float32(2), float32(6)).Children(func() {
+				ui.Text(c, fmt.Sprintf("%d", len(updates))).FontSize(s.design.SizeQuickTiny).FontWeight(600).TextColor(badgeInk).SingleLine()
 			})
-			ui.Spacer(c)
-			if button := s.design.RefreshButton(c, loading, err != nil && len(items) > 0); button.Clicked() && !loading {
-				s.RefreshAsync(true)
-			}
 		})
-		if err != nil {
-			s.design.Notice(c, true, s.design.FriendlyError(err))
-		}
-		if len(updates) == 0 && showEmpty && !loading && err == nil {
-			emptyText := "今天暂无更新"
-			if showDate {
-				emptyText = "未来 7 天暂无更新"
-			}
-			ui.Text(c, emptyText).FontSize(s.design.SizeQuickFine).TextColor(s.design.PanelFaint).SingleLine()
-		}
-		for _, update := range updates {
-			dateLabel, isToday := ScheduleLabel(update.AirDate, now)
-			s.renderUpdateRow(c, update, dateLabel, isToday, showDate)
+		ui.Spacer(c)
+		if button := s.design.RefreshButton(c, loading, err != nil && rawCount > 0); button.Clicked() && !loading {
+			s.RefreshAsync(true)
 		}
 	})
+}
+
+func (s *ViewModel) renderBody(c *ui.Context, updates []SubjectUpdate, loading bool, err error, showEmpty bool, showDate bool, now time.Time) {
+	if err != nil {
+		s.design.Notice(c, true, s.design.FriendlyError(err))
+	}
+	if len(updates) == 0 && showEmpty && !loading && err == nil {
+		emptyText := "今天暂无更新"
+		if showDate {
+			emptyText = "未来 7 天暂无更新"
+		}
+		ui.Text(c, emptyText).FontSize(s.design.SizeQuickFine).TextColor(s.design.PanelFaint).SingleLine()
+	}
+	for _, update := range updates {
+		dateLabel, isToday := ScheduleLabel(update.AirDate, now)
+		s.renderUpdateRow(c, update, dateLabel, isToday, showDate)
+	}
 }
 
 func (s *ViewModel) renderUpdateRow(c *ui.Context, update SubjectUpdate, dateLabel string, isToday bool, showDate bool) {

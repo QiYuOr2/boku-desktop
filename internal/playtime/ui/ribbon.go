@@ -50,6 +50,10 @@ func gameInk(index int) ui.Color {
 }
 
 func dayRibbon(c *ui.Context, games []playtime.GameDay, day time.Time) {
+	dayRibbonWithHeight(c, games, day, presentation.BarHeight)
+}
+
+func dayRibbonWithHeight(c *ui.Context, games []playtime.GameDay, day time.Time, trackH float32) {
 	bands := dayBands(games, day)
 	if len(bands) == 0 {
 		return
@@ -61,8 +65,8 @@ func dayRibbon(c *ui.Context, games []playtime.GameDay, day time.Time) {
 	font := ui.Font{Size: presentation.SizeQuickTiny}
 	metrics := font.Metrics()
 	labelH := metrics.Ascent + metrics.Descent
-	gap := float32(2)
-	ui.Box(c).FillWidth().Height(labelH + gap + presentation.BarHeight).Label("一天中的游戏时段").Draw(func(p *ui.Painter, r ui.Rect) {
+	gap := float32(3)
+	ui.Box(c).FillWidth().Height(labelH + gap + trackH).Label("一天中的游戏时段").Draw(func(p *ui.Painter, r ui.Rect) {
 		faint := presentation.PanelFaint
 		labels := [...]string{"0", "6", "12", "18", "24"}
 		for i, label := range labels {
@@ -77,7 +81,7 @@ func dayRibbon(c *ui.Context, games []playtime.GameDay, day time.Time) {
 			}
 			p.Glyphs(glyphs, x, r.Y+metrics.Ascent, faint)
 		}
-		track := ui.Rect{X: r.X, Y: r.Y + labelH + gap, W: r.W, H: presentation.BarHeight}
+		track := ui.Rect{X: r.X, Y: r.Y + labelH + gap, W: r.W, H: trackH}
 		p.Fill(track, presentation.PanelLine, 999)
 		for _, band := range bands {
 			paintBand(p, track, band, colors)

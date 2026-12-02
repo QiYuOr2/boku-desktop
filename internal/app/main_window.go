@@ -155,6 +155,10 @@ func (s *State) onLeaveMainPage(page presentation.PageTarget) {
 		if s.flashUI != nil {
 			s.flashUI.OnLeave()
 		}
+	case presentation.PageSettings:
+		s.settingsAiming = false
+		s.settingsWaitLayout = false
+		s.settingsInstant = false
 	}
 }
 
@@ -181,6 +185,7 @@ func (s *State) openSettingsSectionByName(name string) {
 		if kind == sectionDiary && s.diaryUI != nil {
 			s.diaryUI.ReloadSyncSettings()
 		}
+		s.settingsInstant = true
 		s.openSettingsSection(kind)
 	}
 }

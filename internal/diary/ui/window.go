@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -99,23 +100,23 @@ func (s *State) sidebarView(c *ui.Context, p diaryPalette) {
 		Padding(18, 16, 14, 16).
 		Gap(14).
 		Children(func() {
-			// 顶部：今天 + 快捷动作。
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			// 顶部：今天 + 极简图标动作（同步 / 设置）。
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, "日记").FontSize(18).FontWeight(600).TextColor(p.ink).SingleLine()
 					ui.Text(c, today.DisplayMonthDay()).FontSize(11.5).TextColor(p.secondary).SingleLine()
 				})
-				if s.sync.status.LoggedIn {
+				if s.sync.status.LoggedIn && s.syncMark != nil {
 					label := "同步"
 					if s.sync.syncing {
 						label = "同步中…"
 					}
-					if smallQuietBtn(c, label, p).Clicked() && !s.sync.syncing {
+					if diaryHeaderIconBtn(c, "sync", s.syncMark, label, s.sync.syncing, p) && !s.sync.syncing {
 						s.SyncNow()
 					}
 				}
-				if s.openSettings != nil {
-					if smallQuietBtn(c, "设置", p).Clicked() {
+				if s.openSettings != nil && s.settingsMark != nil {
+					if diaryHeaderIconBtn(c, "settings", s.settingsMark, "日记设置", false, p) {
 						s.openSettings()
 					}
 				}
@@ -922,6 +923,42 @@ func smallQuietBtn(c *ui.Context, label string, p diaryPalette) ui.Element {
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.ink).SingleLine()
 	})
 	return b
+}
+
+func diaryHeaderIconBtn(c *ui.Context, key string, mark *ui.SVG, label string, spinning bool, p diaryPalette) bool {
+	c.Key("diary-hdr-" + key)
+	btn := ui.ButtonBase(c).
+		Label(label).
+		Tooltip(label).
+		Size(float32(32), float32(32)).
+		Radius(presentation.RadiusField).
+		Focusable().
+		Center().
+		Cursor(ui.CursorPointer)
+	ink := p.secondary
+	if spinning {
+		ink = p.accent
+	}
+	switch {
+	case btn.Pressed():
+		btn = btn.Background(presentation.ColorActive)
+		ink = p.ink
+	case btn.Hovered() || btn.Focused():
+		btn = btn.Background(p.hover)
+		if !spinning {
+			ink = p.ink
+		}
+	}
+	var iconEl ui.Element
+	btn.Children(func() {
+		ui.Box(c).Size(presentation.IconBoxSize, presentation.IconBoxSize).Center().Children(func() {
+			iconEl = ui.Icon(c, mark).Size(presentation.IconGlyphSize, presentation.IconGlyphSize).TextColor(ink)
+		})
+	})
+	if spinning && iconEl.Valid() {
+		iconEl.Rotate(iconEl.Loop("diary-sync", 900*time.Millisecond, ui.Linear) * 360)
+	}
+	return btn.Clicked()
 }
 
 func primaryFullBtn(c *ui.Context, label string, p diaryPalette) ui.Element {

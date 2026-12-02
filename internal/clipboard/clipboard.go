@@ -589,6 +589,17 @@ func (c *Clipboard) HistoryError() error {
 	return c.historyErr
 }
 
+// Image 按 ImageRef 读取已存储的图片字节，供历史视图在后台解码缩略图预览。
+func (c *Clipboard) Image(ctx context.Context, ref string) ([]byte, error) {
+	if c == nil || c.store == nil || strings.TrimSpace(ref) == "" {
+		return nil, fmt.Errorf("%w: clipboard image ref is empty", domain.ErrInvalidArgument)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return c.store.LoadImage(ctx, ref)
+}
+
 // Copy 把一条已记录的复制原样写回剪贴板：文件列表仍为文件列表，图片（字节仍在时）
 // 仍为图片，其余作为文本。所属条目会移至历史顶部。
 //

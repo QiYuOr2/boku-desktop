@@ -52,7 +52,7 @@ var defaultDashboardItems = []DashboardItem{
 	{ID: DashboardBlockClipboard, Col: 0, Row: 2, ColSpan: 3, RowSpan: 3},
 	{ID: DashboardBlockAnime, Col: 3, Row: 2, ColSpan: 3, RowSpan: 3},
 	{ID: DashboardBlockBilibili, Col: 0, Row: 5, ColSpan: 3, RowSpan: 3},
-	{ID: DashboardBlockPlaytime, Col: 0, Row: 8, ColSpan: 6, RowSpan: 5},
+	{ID: DashboardBlockPlaytime, Col: 0, Row: 8, ColSpan: 6, RowSpan: 4},
 }
 
 // AllowedDashboardSizes 返回模块允许的固定网格倍数尺寸（首个或默认项保证合法）。
@@ -61,11 +61,11 @@ func AllowedDashboardSizes(id string) []DashboardSize {
 	case DashboardBlockDeepSeek, DashboardBlockCodex, DashboardBlockGrok:
 		return []DashboardSize{{2, 2}, {3, 2}, {4, 2}}
 	case DashboardBlockClipboard:
-		return []DashboardSize{{2, 3}, {3, 3}, {3, 4}, {4, 3}, {6, 3}}
+		return []DashboardSize{{2, 3}, {2, 4}, {2, 5}, {3, 3}, {3, 4}, {3, 5}, {3, 6}}
 	case DashboardBlockAnime:
-		return []DashboardSize{{2, 3}, {3, 2}, {3, 3}, {3, 4}, {6, 3}}
+		return []DashboardSize{{2, 3}, {2, 4}, {2, 5}, {3, 2}, {3, 3}, {3, 4}, {3, 5}, {3, 6}}
 	case DashboardBlockBilibili:
-		return []DashboardSize{{2, 3}, {3, 3}, {3, 4}, {6, 3}}
+		return []DashboardSize{{2, 3}, {2, 4}, {2, 5}, {3, 3}, {3, 4}, {3, 5}, {3, 6}}
 	case DashboardBlockPlaytime:
 		return []DashboardSize{{3, 4}, {4, 4}, {6, 4}, {6, 5}}
 	default:

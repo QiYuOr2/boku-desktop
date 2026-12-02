@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -15,8 +16,13 @@ const (
 	bentoGap          = float32(12)
 	bentoCellHeight   = float32(64)
 	bentoDefaultWidth = float32(928)
-	bentoClipLimit    = 5
+	bentoClipFallback = 5
 )
+
+type dashboardCardScroll struct {
+	state   ui.ScrollState
+	targetY float32
+}
 
 type dashboardCardDrag struct {
 	ID string
@@ -266,16 +272,103 @@ func bentoRect(col, row, colSpan, rowSpan int, cellW float32) (x, y, w, h float3
 	return x, y, w, h
 }
 
-func (s *State) dashboardScrollState(id string) *ui.ScrollState {
+func (s *State) dashboardCardScrollState(id string) *dashboardCardScroll {
 	if s.dashboardScrolls == nil {
-		s.dashboardScrolls = make(map[string]*ui.ScrollState)
+		s.dashboardScrolls = make(map[string]*dashboardCardScroll)
 	}
 	st, ok := s.dashboardScrolls[id]
 	if !ok {
-		st = &ui.ScrollState{}
+		st = &dashboardCardScroll{}
 		s.dashboardScrolls[id] = st
 	}
 	return st
+}
+
+// dashboardClipboardLimit 按卡片实际像素高度计算可完整容纳的剪贴板条目数，避免截断最后一行。
+func dashboardClipboardLimit(cardHeight float32) int {
+	if cardHeight <= 0 {
+		return bentoClipFallback
+	}
+	// 卡片上下边框 2 + 外内边距 26（14+12）+ 标题行与间距 30 = 58px；单行高 30px + 行距 2px。
+	const (
+		overhead = float32(58)
+		rowH     = float32(30)
+		rowGap   = float32(2)
+	)
+	avail := cardHeight - overhead
+	if avail < rowH {
+		return 1
+	}
+	return int((avail + rowGap) / (rowH + rowGap))
+}
+
+// applyLockedScroll 将滚轮 / 触控板纵向滚动严格锁在当前可滚动区域内，
+// 即使触顶或触底也消费事件，避免链式滚动波及外层看板页面。
+func applyLockedScroll(scroll *dashboardCardScroll, dy float32, precise bool) bool {
+	if scroll == nil || dy == 0 || scroll.state.MaxY <= 0 {
+		return false
+	}
+	base := scroll.state.Y
+	if scroll.state.Scrolling() {
+		base = scroll.targetY
+	}
+	next := base + dy
+	if next < 0 {
+		next = 0
+	}
+	if next > scroll.state.MaxY {
+		next = scroll.state.MaxY
+	}
+	scroll.targetY = next
+	if precise {
+		scroll.state.ScrollTo(0, next, ui.Animation{})
+	} else {
+		scroll.state.ScrollTo(0, next, ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut})
+	}
+	return true
+}
+
+func attachLockedScroll(el ui.Element, scroll *dashboardCardScroll) {
+	el.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind != ui.InputScroll {
+			return false
+		}
+		if ev.Mods&(ui.Shift|ui.Ctrl) != 0 {
+			return false
+		}
+		return applyLockedScroll(scroll, ev.DY, ev.Precise)
+	})
+}
+
+func renderScrollFadeMasks(c *ui.Context, scrollState *ui.ScrollState) {
+	// 当上方仍有可回滚内容时在顶部叠一层 32px 渐变蒙层；回到顶部后自动消失。
+	if scrollState.MaxY > 2 && scrollState.Y > 2 {
+		ui.Box(c).
+			Absolute().Left(0).Right(0).Top(0).Height(float32(32)).
+			PassThrough().
+			LinearGradient(ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: presentation.ColorSurface, At: 0},
+					{Color: presentation.ColorSurface.Alpha(0.85), At: 0.35},
+					{Color: presentation.ColorSurface.Alpha(0), At: 1},
+				},
+			})
+	}
+	// 当下方仍有可滚内容时在底部叠一层 32px 渐变蒙层，柔化裁切边缘并提示可继续滚动；滚到底部后自动消失。
+	if scrollState.MaxY > 2 && scrollState.Y < scrollState.MaxY-2 {
+		ui.Box(c).
+			Absolute().Left(0).Right(0).Bottom(0).Height(float32(32)).
+			PassThrough().
+			LinearGradient(ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: presentation.ColorSurface.Alpha(0), At: 0},
+					{Color: presentation.ColorSurface.Alpha(0.85), At: 0.65},
+					{Color: presentation.ColorSurface, At: 1},
+				},
+			})
+	}
 }
 
 func (s *State) dashboardNormalCard(c *ui.Context, item preferences.DashboardItem, x, y, w, h float32) {
@@ -289,63 +382,68 @@ func (s *State) dashboardNormalCard(c *ui.Context, item preferences.DashboardIte
 	if isMetricDashboardCard(item.ID) {
 		card.Children(func() {
 			ui.Column(c).Fill().Padding(float32(14), presentation.SettingRowPadX).Children(func() {
-				s.dashboardCardBody(c, item.ID)
+				s.dashboardCardBody(c, item.ID, w, h)
 			})
 		})
 		return
 	}
 	if item.ID == preferences.DashboardBlockClipboard {
-		// 剪贴板卡片固定展示前 5 条，不使用滚动容器；外框左右 8px 配合行内 8px 对齐 16px 基线。
+		// 剪贴板卡片按实际高度自适应展示完整条数，不使用滚动容器；外框左右 8px 配合行内 8px 对齐 16px 基线。
 		card.Children(func() {
 			ui.Column(c).Fill().Padding(float32(14), float32(8), float32(12), float32(8)).Children(func() {
-				s.dashboardCardBody(c, item.ID)
+				s.dashboardCardBody(c, item.ID, w, h)
 			})
 		})
 		return
 	}
-	scrollState := s.dashboardScrollState(item.ID)
-	card.Children(func() {
-		ui.Scroll(c).
-			Fill().
-			TrackScroll(scrollState).
-			ScrollbarInsets(0, -24, 0, 0).
-			Children(func() {
-				ui.Column(c).
+	scroll := s.dashboardCardScrollState(item.ID)
+	if hasPinnedHeaderDashboardCard(item.ID) {
+		// 动画更新与 UP 主卡片固定标题行，只让下方列表区域独立滚动并叠加渐变遮罩。
+		card.Children(func() {
+			ui.Column(c).Fill().Children(func() {
+				ui.Box(c).
 					FillWidth().
-					Padding(float32(14), presentation.SettingRowPadX, float32(18), presentation.SettingRowPadX).
-					Gap(presentation.FieldGap).
+					Shrink(0).
+					Padding(float32(14), presentation.SettingRowPadX, float32(8), presentation.SettingRowPadX).
 					Children(func() {
-						s.dashboardCardBody(c, item.ID)
+						s.dashboardCardHeader(c, item.ID)
 					})
+				ui.Box(c).FillWidth().Grow(1).MinHeight(0).Clip().Children(func() {
+					scrollBox := ui.Scroll(c).
+						Fill().
+						TrackScroll(&scroll.state).
+						ScrollbarInsets(0, -24, 0, 0)
+					attachLockedScroll(scrollBox, scroll)
+					scrollBox.Children(func() {
+						ui.Column(c).
+							FillWidth().
+							Padding(float32(0), presentation.SettingRowPadX, float32(14), presentation.SettingRowPadX).
+							Children(func() {
+								s.dashboardCardList(c, item.ID)
+							})
+					})
+					renderScrollFadeMasks(c, &scroll.state)
+				})
 			})
-		// 当上方仍有可回滚内容时在顶部叠一层 32px 渐变蒙层；回到顶部后自动消失。
-		if scrollState.MaxY > 2 && scrollState.Y > 2 {
-			ui.Box(c).
-				Absolute().Left(0).Right(0).Top(0).Height(float32(32)).
-				PassThrough().
-				LinearGradient(ui.LinearGradient{
-					Angle: 180,
-					Stops: []ui.GradientStop{
-						{Color: presentation.ColorSurface, At: 0},
-						{Color: presentation.ColorSurface.Alpha(0.85), At: 0.35},
-						{Color: presentation.ColorSurface.Alpha(0), At: 1},
-					},
+		})
+		return
+	}
+	card.Children(func() {
+		scrollBox := ui.Scroll(c).
+			Fill().
+			TrackScroll(&scroll.state).
+			ScrollbarInsets(0, -24, 0, 0)
+		attachLockedScroll(scrollBox, scroll)
+		scrollBox.Children(func() {
+			ui.Column(c).
+				FillWidth().
+				Padding(float32(14), presentation.SettingRowPadX, float32(18), presentation.SettingRowPadX).
+				Gap(presentation.FieldGap).
+				Children(func() {
+					s.dashboardCardBody(c, item.ID, w, h)
 				})
-		}
-		// 当下方仍有可滚内容时在底部叠一层 32px 渐变蒙层，柔化裁切边缘并提示可继续滚动；滚到底部后自动消失。
-		if scrollState.MaxY > 2 && scrollState.Y < scrollState.MaxY-2 {
-			ui.Box(c).
-				Absolute().Left(0).Right(0).Bottom(0).Height(float32(32)).
-				PassThrough().
-				LinearGradient(ui.LinearGradient{
-					Angle: 180,
-					Stops: []ui.GradientStop{
-						{Color: presentation.ColorSurface.Alpha(0), At: 0},
-						{Color: presentation.ColorSurface.Alpha(0.85), At: 0.65},
-						{Color: presentation.ColorSurface, At: 1},
-					},
-				})
-		}
+		})
+		renderScrollFadeMasks(c, &scroll.state)
 	})
 }
 
@@ -353,6 +451,11 @@ func isMetricDashboardCard(id string) bool {
 	return id == preferences.DashboardBlockDeepSeek ||
 		id == preferences.DashboardBlockCodex ||
 		id == preferences.DashboardBlockGrok
+}
+
+func hasPinnedHeaderDashboardCard(id string) bool {
+	return id == preferences.DashboardBlockAnime ||
+		id == preferences.DashboardBlockBilibili
 }
 
 func (s *State) dashboardEditCard(c *ui.Context, item preferences.DashboardItem, available []string, x, y, w, h float32) bool {
@@ -392,7 +495,7 @@ func (s *State) dashboardEditCard(c *ui.Context, item preferences.DashboardItem,
 
 		ui.Spacer(c)
 
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
 			for _, sz := range preferences.AllowedDashboardSizes(item.ID) {
 				size := sz
 				active := item.ColSpan == size.ColSpan && item.RowSpan == size.RowSpan
@@ -453,7 +556,25 @@ func (s *State) dashboardHiddenBar(c *ui.Context, available []string, hidden []s
 	})
 }
 
-func (s *State) dashboardCardBody(c *ui.Context, id string) {
+func (s *State) dashboardCardHeader(c *ui.Context, id string) {
+	switch id {
+	case preferences.DashboardBlockAnime:
+		s.animeUI.ContentHeader(c, s.readingDesign(s.tvMark))
+	case preferences.DashboardBlockBilibili:
+		s.bilibiliUI.ContentHeader(c, s.readingDesign(s.bilibiliMark))
+	}
+}
+
+func (s *State) dashboardCardList(c *ui.Context, id string) {
+	switch id {
+	case preferences.DashboardBlockAnime:
+		s.animeUI.ContentList(c, s.readingDesign(s.tvMark), true)
+	case preferences.DashboardBlockBilibili:
+		s.bilibiliUI.ContentList(c, s.readingDesign(s.bilibiliMark))
+	}
+}
+
+func (s *State) dashboardCardBody(c *ui.Context, id string, cardWidth, cardHeight float32) {
 	switch id {
 	case preferences.DashboardBlockDeepSeek, preferences.DashboardBlockCodex, preferences.DashboardBlockGrok:
 		if panelID, ok := s.quickPanelID(id); ok {
@@ -461,13 +582,13 @@ func (s *State) dashboardCardBody(c *ui.Context, id string) {
 		}
 	case preferences.DashboardBlockClipboard:
 		if s.clipboardUI != nil {
-			s.clipboardUI.DashboardContent(c, s.clipboardDesign(), bentoClipLimit, func() {
+			s.clipboardUI.DashboardContent(c, s.clipboardDesign(), dashboardClipboardLimit(cardHeight), func() {
 				s.openMainPage(presentation.PageTools)
 			})
 		}
 	case preferences.DashboardBlockPlaytime:
 		if s.playtimePanel != nil && s.playtime != nil {
-			s.playtimePanel.DrawFull(c, s.playtime)
+			s.playtimePanel.DrawDashboard(c, s.playtime, cardWidth)
 		}
 	case preferences.DashboardBlockAnime:
 		s.animeUI.Content(c, s.readingDesign(s.tvMark), true)
@@ -554,7 +675,8 @@ func (s *State) saveDashboardLayout() {
 	s.Refresh()
 }
 
-// toolsPageView 是主窗口「工具」页：顶部预留工具切换槽（首期仅提供剪贴板历史，不放未实现工具占位）。
+// toolsPageView 是主窗口「工具」页：采用极简底线标签栏与画布一体化衔接（不画按钮式色块），
+// 首期仅提供剪贴板历史，不放未实现工具占位。
 func (s *State) toolsPageView(c *ui.Context) {
 	if s.clipboard == nil {
 		presentation.PageShell(c, 720, func() {
@@ -563,24 +685,23 @@ func (s *State) toolsPageView(c *ui.Context) {
 		return
 	}
 	ui.Column(c).Fill().Background(presentation.ColorCanvas).Children(func() {
-		ui.Row(c).FillWidth().Shrink(0).
-			Background(presentation.ColorSidebar).
-			BorderWidth(0, 0, 1, 0).
-			BorderColor(presentation.ColorBorder).
-			Padding(float32(10), presentation.PageEdge).
-			AlignItems(ui.Center).
-			Gap(float32(8)).
+		ui.Row(c).FillWidth().Shrink(0).Justify(ui.Center).
+			Padding(float32(18), presentation.PageEdge, float32(0), presentation.PageEdge).
 			Children(func() {
-				ui.Box(c).
-					Padding(float32(6), float32(12)).
-					Radius(presentation.RadiusField).
-					Background(presentation.ColorBrand).
+				ui.Row(c).FillWidth().MaxWidth(float32(1120)).
+					BorderWidth(0, 0, 1, 0).
+					BorderColor(presentation.ColorBorder).
+					AlignItems(ui.End).
+					Gap(float32(20)).
 					Children(func() {
-						ui.Text(c, "剪贴板历史").
-							FontSize(presentation.SizeSmall).
-							FontWeight(500).
-							TextColor(presentation.ColorOnBrand).
-							SingleLine()
+						ui.Column(c).AlignItems(ui.Stretch).Gap(float32(8)).Children(func() {
+							ui.Text(c, "剪贴板历史").
+								FontSize(float32(15)).
+								FontWeight(600).
+								TextColor(presentation.ColorText).
+								SingleLine()
+							ui.Box(c).FillWidth().Height(float32(2)).Radius(float32(1)).Background(presentation.ColorBrand)
+						})
 					})
 			})
 		ui.Column(c).FillWidth().Grow(1).Children(func() {

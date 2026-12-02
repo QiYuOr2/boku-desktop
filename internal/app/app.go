@@ -183,7 +183,7 @@ type State struct {
 	dashboardDraggingID  string
 	dashboardGridWidth   float32
 	dashboardStatus      string
-	dashboardScrolls     map[string]*ui.ScrollState
+	dashboardScrolls     map[string]*dashboardCardScroll
 	layoutMark           *ui.SVG
 	slidersMark          *ui.SVG
 	gripMark             *ui.SVG
@@ -231,6 +231,8 @@ type State struct {
 	settingsReveal       *settingsSectionKind
 	settingsAiming       bool
 	settingsAimAt        settingsSectionKind
+	settingsInstant      bool
+	settingsWaitLayout   bool
 	settingsRoom         float32
 	dataDir              string
 	dataDirLoaded        bool
@@ -521,6 +523,7 @@ func New(app *mygo.Application, deps Deps) (*State, error) {
 	}
 	if deps.Diary != nil || deps.DiaryUnavailable {
 		state.diaryUI = diaryui.New(deps.Diary, state.featureHost(), state.diaryMark, state.openDiarySettings)
+		state.diaryUI.SetHeaderMarks(refreshMark, settingsMark)
 	}
 	if deps.Live != nil {
 		state.liveUI = liveui.New(liveui.Config{
@@ -541,6 +544,7 @@ func New(app *mygo.Application, deps Deps) (*State, error) {
 	state.bilibiliUI.AttachHost(state.featureHost())
 	state.animeUI.AttachHost(state.featureHost(), deps.Secrets)
 	state.prepareUpdates(deps.Updates)
+	state.playtimePanel.SetMark(steamMark)
 	state.playtimePanel.SetControllerMarks(dualSenseMark, switchProMark, xboxMark)
 	return state, nil
 }

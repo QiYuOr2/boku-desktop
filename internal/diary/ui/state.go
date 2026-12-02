@@ -63,6 +63,8 @@ type State struct {
 	svc          *diary.Service
 	host         presentation.Host
 	mark         *ui.SVG
+	syncMark     *ui.SVG
+	settingsMark *ui.SVG
 	openSettings func()
 
 	mode         viewMode
@@ -462,6 +464,15 @@ func (s *State) stopSyncPoll() {
 		s.sync.pollTimer.Stop()
 		s.sync.pollTimer = nil
 	}
+}
+
+// SetHeaderMarks 注入日记侧栏顶部的同步与设置图标，以无文字极简图标按钮替代旧文字按钮。
+func (s *State) SetHeaderMarks(syncMark, settingsMark *ui.SVG) {
+	if s == nil {
+		return
+	}
+	s.syncMark = syncMark
+	s.settingsMark = settingsMark
 }
 
 // FlushOnClose 在窗口关闭或应用退出前落盘未保存的编辑草稿，避免丢失内容。

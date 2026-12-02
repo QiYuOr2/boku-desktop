@@ -31,60 +31,44 @@ type Panel struct {
 	covers      map[string]*ui.Bitmap
 	names       map[string]string
 	skip        map[string]bool
+	mark        *ui.SVG
 	dualSense   *ui.SVG
 	switchPro   *ui.SVG
 	xbox        *ui.SVG
 	controllers []gamepad.Pad
 }
 
-// Draw 绘制区块的一帧（默认完整模式套 QuickBlock）。本系统上不记录数据的记录器不绘制任何内容。
+// SetMark 保存游戏时长卡片标题使用的图标。
+func (p *Panel) SetMark(mark *ui.SVG) {
+	if p == nil {
+		return
+	}
+	p.mark = mark
+}
+
+// Draw 绘制 320pt 托盘浮窗中的游戏时长区块（保留日 / 周 / 月切换，套 QuickBlock）。
+// 本系统上不记录数据的记录器不绘制任何内容。
 func (p *Panel) Draw(c *ui.Context, recorder *playtime.Recorder) {
 	if p == nil || recorder == nil || !recorder.Available() {
 		return
 	}
 	presentation.QuickBlock(c, func() {
-		p.DrawFull(c, recorder)
+		p.drawCompactContent(c, recorder)
 	})
 }
 
-// DrawCompact 绘制 320pt 托盘悬浮窗专用的紧凑摘要态：仅展示今日总时长、24h 时刻条、
-// 手柄电量与跳转主窗口完整统计的入口，不再在窄浮窗中塞入日/周/月切换。
-func (p *Panel) DrawCompact(c *ui.Context, recorder *playtime.Recorder, openFull func()) {
-	if p == nil || recorder == nil || !recorder.Available() {
-		return
-	}
-	now := time.Now()
-	sessions := recorder.Sessions()
-	presentation.QuickBlock(c, func() {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "游戏时长").FontSize(presentation.SizeQuickName).FontWeight(600).TextColor(presentation.PanelInk).SingleLine()
-					p.controllersRow(c)
-				})
-				ui.Spacer(c)
-				if openFull != nil {
-					if btn := presentation.WordButton(c, "统计"); btn.Clicked() {
-						openFull()
-					}
-				}
-			})
-			p.today(c, sessions, now)
-		})
-	})
-}
-
-// DrawFull 绘制无外框的完整游戏时长统计（日 / 周 / 月切换、热力图与柱状图），
-// 供主窗口看板在单层 SurfaceCard 中承载。
+// DrawFull 绘制无外框的完整游戏时长统计（兼容默认宽卡片模式）。
 func (p *Panel) DrawFull(c *ui.Context, recorder *playtime.Recorder) {
-	if p == nil || recorder == nil || !recorder.Available() {
-		return
-	}
+	p.DrawDashboard(c, recorder, 0)
+}
+
+func (p *Panel) drawCompactContent(c *ui.Context, recorder *playtime.Recorder) {
 	now := time.Now()
 	sessions := recorder.Sessions()
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				p.titleBadge(c)
 				ui.Text(c, "游戏时长").FontSize(presentation.SizeQuickName).FontWeight(600).TextColor(presentation.PanelInk).SingleLine()
 				p.controllersRow(c)
 			})
@@ -99,6 +83,15 @@ func (p *Panel) DrawFull(c *ui.Context, recorder *playtime.Recorder) {
 		default:
 			p.today(c, sessions, now)
 		}
+	})
+}
+
+func (p *Panel) titleBadge(c *ui.Context) {
+	if p == nil || p.mark == nil {
+		return
+	}
+	ui.Box(c).Size(float32(22), float32(22)).Shrink(0).Radius(float32(6)).Background(presentation.ColorMuted).Center().Children(func() {
+		ui.Icon(c, p.mark).Size(float32(13), float32(13)).TextColor(presentation.ColorTextMuted)
 	})
 }
 
@@ -723,22 +716,24 @@ func (p *Panel) cover(c *ui.Context, appID string, width, height float32) {
 func spanSwitch(c *ui.Context, selected *int) {
 	labels := []string{"日", "周", "月"}
 	parts := ui.SegmentedBase(c, selected, len(labels))
-	parts.Track.Shrink(0).Gap(2)
+	parts.Track.Shrink(0).Gap(2).Padding(float32(2)).Radius(float32(8)).Background(presentation.ColorMuted)
 	parts.Track.Children(func() {
 		for index, label := range labels {
-			segment := parts.Segment(index).Padding(float32(2), float32(8)).Radius(4)
+			segment := parts.Segment(index).Padding(float32(3), float32(10)).Radius(float32(6)).Cursor(ui.CursorPointer)
 			ink := presentation.PanelFaint
 			weight := 500
 			if index == *selected {
 				ink = presentation.PanelInk
 				weight = 600
-				segment.Background(presentation.PanelField)
-			}
-			switch {
-			case segment.Pressed():
-				segment.Background(presentation.PanelPress)
-			case segment.Hovered() || segment.Focused():
-				segment.Background(presentation.PanelHover)
+				segment.Background(presentation.ColorSurface).Border(1, presentation.ColorBorder)
+			} else {
+				switch {
+				case segment.Pressed():
+					segment.Background(presentation.PanelPress)
+				case segment.Hovered() || segment.Focused():
+					ink = presentation.PanelInk
+					segment.Background(presentation.PanelHover)
+				}
 			}
 			segment.Children(func() {
 				ui.Text(c, label).FontSize(presentation.SizeQuickFine).FontWeight(weight).TextColor(ink).SingleLine()

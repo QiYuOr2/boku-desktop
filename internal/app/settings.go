@@ -158,11 +158,12 @@ func (s *State) settingsScrollTo(c *ui.Context, sections []settingsSectionBox, b
 		// 用户点击的入口在页面移动期间始终是打开的那个：页面在途位置不能说明它要去哪，
 		// 点亮途经的分区会被用户看成闪烁。
 		s.settingsSection = *pending
-		s.settingsAim(c, *pending, sections)
-		if !s.settingsScroll.Scrolling() {
+		aimed := s.settingsAim(c, *pending, sections, body)
+		if aimed && !s.settingsScroll.Scrolling() {
 			// 页面给定的滚动停止时即已到达。入口交给随后那一帧的滚动决定——那一帧的
 			// 盒子已按页面当前所在布局——使入口与分区永不失配。
 			s.settingsReveal, s.settingsAiming, s.settingsAimAt = nil, false, 0
+			s.settingsInstant, s.settingsWaitLayout = false, false
 		}
 	}
 }
@@ -175,22 +176,46 @@ func (s *State) settingsScrollTo(c *ui.Context, sections []settingsSectionBox, b
 // 这由容器自己完成。
 //
 // 盒子是前一帧布局出的偏移处所绘制的位置，而目标是偏移量：两者与页面当前位置相加。
-func (s *State) settingsAim(c *ui.Context, kind settingsSectionKind, sections []settingsSectionBox) {
+func (s *State) settingsAim(c *ui.Context, kind settingsSectionKind, sections []settingsSectionBox, body ui.Element) bool {
 	if s.settingsAiming && s.settingsAimAt == kind {
-		return
+		return true
 	}
 	// kind 不是页面索引。实时翻译插在划词翻译之后，闪念又是可选的，所以枚举顺序与侧栏
 	// 绘制的列表不是同一个列表。用序号会把实时翻译滚到恰好处于该编号的分区。
 	index, ok := settingsSectionIndex(kind, sections)
 	if !ok {
-		return
+		return true
 	}
 	box := c.Resolve(sections[index].box)
 	if box.Bounds().H <= 0 {
-		return
+		// 刚切入设置页的首帧尚无已布局的分区盒子：保留待定位目标并安排下一帧再定向，
+		// 不得提前清空 settingsReveal，否则跨页跳转会永远停在页顶。
+		if !s.settingsWaitLayout {
+			s.settingsWaitLayout = true
+			s.featureHost().OnMain(s.Refresh)
+		}
+		return false
 	}
+	s.settingsWaitLayout = false
 	s.settingsAiming, s.settingsAimAt = true, kind
-	s.settingsScroll.ScrollTo(0, s.settingsScroll.Y+box.Bounds().Y-settingsAnchor, ui.Smooth)
+	anim := ui.Smooth
+	if s.settingsInstant {
+		anim = ui.Animation{}
+		s.settingsInstant = false
+	}
+	targetY := settingsTargetY(s.settingsScroll.Y, box.Bounds().Y, body.Bounds().Y)
+	s.settingsScroll.ScrollTo(0, targetY, anim)
+	// ScrollTo 在 TrackScroll 之后写入 glide，主动请求下一帧让滚动容器立即接管。
+	s.featureHost().OnMain(s.Refresh)
+	return true
+}
+
+func settingsTargetY(scrollY, boxY, viewportY float32) float32 {
+	target := scrollY + (boxY - viewportY) - settingsAnchor
+	if target < 0 {
+		return 0
+	}
+	return target
 }
 
 func settingsSectionIndex(kind settingsSectionKind, sections []settingsSectionBox) (int, bool) {
@@ -320,6 +345,8 @@ func (s *State) openSettingsSection(kind settingsSectionKind) {
 		}
 		s.settingsSection = kind
 		s.settingsReveal = &pages[index].kind
+		s.settingsAiming = false
+		s.settingsWaitLayout = false
 		break
 	}
 	// 点击已在当前帧响应，页面在下一帧移动：帧是把请求带给滚动容器的载体。
