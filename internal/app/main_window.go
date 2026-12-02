@@ -1,0 +1,296 @@
+package app
+
+import (
+	"context"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"boku/internal/presentation"
+)
+
+const (
+	mainWindowWidth     = 1040
+	mainWindowHeight    = 700
+	mainWindowMinWidth  = 820
+	mainWindowMinHeight = 540
+)
+
+// openMainWindow 打开统一主窗口并落到默认页（看板，若未开放则回退首个可用页）。
+func (s *State) openMainWindow() {
+	page := s.mainPage
+	if page == "" || !s.pageAvailable(page) {
+		page = s.defaultMainPage()
+	}
+	s.openMainPage(page)
+}
+
+func (s *State) defaultMainPage() presentation.PageTarget {
+	return presentation.PageDashboard
+}
+
+func (s *State) pageAvailable(page presentation.PageTarget) bool {
+	switch page {
+	case presentation.PageDashboard, presentation.PageSettings:
+		return true
+	case presentation.PageDiary:
+		return s.diaryUI != nil
+	case presentation.PageFlash:
+		return s.flashUI != nil
+	case presentation.PageTools:
+		return s.clipboard != nil
+	default:
+		return false
+	}
+}
+
+// openMainPage 懒创建或前置统一主窗口，并切换到指定一级页面（同时关闭悬浮窗避免遮挡）。
+func (s *State) openMainPage(page presentation.PageTarget) {
+	if !s.pageAvailable(page) {
+		page = s.defaultMainPage()
+	}
+	if s.panel != nil {
+		s.panel.Close()
+	}
+
+	windowExisted := s.mainWindow != nil
+	s.transitionMainPage(page, windowExisted)
+
+	if !windowExisted {
+		s.syncActivationPolicy()
+		window := mygo.NewWindow(mygo.WindowOptions{
+			Title:     appName,
+			Width:     mainWindowWidth,
+			Height:    mainWindowHeight,
+			MinWidth:  mainWindowMinWidth,
+			MinHeight: mainWindowMinHeight,
+			Content:   ui.View(s.mainWindowView),
+		})
+		s.mainWindow = window
+		s.syncActivationPolicy()
+		window.OnFocus(func() {
+			s.onMainWindowFocus()
+		})
+		window.OnClose(func(*mygo.CloseEvent) {
+			s.onLeaveMainPage(s.mainPage)
+		})
+		window.OnClosed(func() {
+			if s.mainWindow == window {
+				s.mainWindow = nil
+				s.syncActivationPolicy()
+			}
+		})
+	}
+	s.mainWindow.Show()
+	s.mainWindow.Focus()
+	s.mainWindow.Update(func() {})
+}
+
+// selectMainPage 在主窗口已打开状态下响应左侧 Rail 的页面切换。
+func (s *State) selectMainPage(page presentation.PageTarget) {
+	if !s.pageAvailable(page) || page == s.mainPage {
+		return
+	}
+	s.transitionMainPage(page, true)
+	s.Refresh()
+}
+
+// transitionMainPage 执行纯状态层的路由切换与进入/离开生命周期，供主窗口与单测共享。
+func (s *State) transitionMainPage(next presentation.PageTarget, activeWindow bool) {
+	if !s.pageAvailable(next) {
+		next = s.defaultMainPage()
+	}
+	prev := s.mainPage
+	if activeWindow && prev != "" && prev != next {
+		s.onLeaveMainPage(prev)
+	}
+	s.mainPage = next
+	if !activeWindow || prev != next {
+		s.onEnterMainPage(next)
+	}
+}
+
+func (s *State) onEnterMainPage(page presentation.PageTarget) {
+	switch page {
+	case presentation.PageDashboard:
+		s.cacheAnimeCovers()
+		s.CachePlaytimeCovers()
+		s.cacheBilibiliAvatars()
+		if s.clipboard != nil && !s.clipboard.PolledRecently() {
+			s.clipboard.Open(context.Background())
+		}
+		s.refreshAsync(false)
+	case presentation.PageDiary:
+		if s.diaryUI != nil {
+			s.diaryUI.OnEnter()
+		}
+	case presentation.PageFlash:
+		if s.flashUI != nil {
+			s.flashUI.OnEnter()
+		}
+	case presentation.PageTools:
+		if s.clipboard != nil && !s.clipboard.PolledRecently() {
+			s.clipboard.Open(context.Background())
+		}
+	case presentation.PageSettings:
+		s.RefreshSelectionAccess()
+		s.RefreshAutostart()
+		s.credentialUI.LoadCredentials()
+		if s.diaryUI != nil {
+			s.diaryUI.ReloadSyncSettings()
+		}
+	}
+}
+
+func (s *State) onLeaveMainPage(page presentation.PageTarget) {
+	switch page {
+	case presentation.PageDashboard:
+		s.dashboardEditing = false
+		s.dashboardDraggingID = ""
+	case presentation.PageDiary:
+		if s.diaryUI != nil {
+			s.diaryUI.OnLeave()
+		}
+	case presentation.PageFlash:
+		if s.flashUI != nil {
+			s.flashUI.OnLeave()
+		}
+	}
+}
+
+func (s *State) onMainWindowFocus() {
+	switch s.mainPage {
+	case presentation.PageDiary:
+		if s.diaryUI != nil {
+			s.diaryUI.OnFocus()
+		}
+	case presentation.PageSettings:
+		s.RefreshSelectionAccess()
+		s.RefreshAutostart()
+		if s.diaryUI != nil {
+			s.diaryUI.ReloadSyncSettings()
+		}
+	case presentation.PageDashboard:
+		s.refreshAsync(false)
+	}
+}
+
+func (s *State) openSettingsSectionByName(name string) {
+	s.openMainPage(presentation.PageSettings)
+	if kind, ok := settingsSectionFromName(name); ok {
+		if kind == sectionDiary && s.diaryUI != nil {
+			s.diaryUI.ReloadSyncSettings()
+		}
+		s.openSettingsSection(kind)
+	}
+}
+
+func settingsSectionFromName(name string) (settingsSectionKind, bool) {
+	switch name {
+	case "apikey", "api_key", "credentials":
+		return sectionAPIKey, true
+	case "translate":
+		return sectionTranslate, true
+	case "live":
+		return sectionLive, true
+	case "clipboard":
+		return sectionClipboard, true
+	case "diary":
+		return sectionDiary, true
+	case "flash":
+		return sectionFlash, true
+	case "anime":
+		return sectionAnime, true
+	case "bilibili":
+		return sectionBilibili, true
+	case "layout", "quick_layout":
+		return sectionQuickLayout, true
+	case "general":
+		return sectionGeneral, true
+	case "about":
+		return sectionAbout, true
+	default:
+		return 0, false
+	}
+}
+
+// mainWindowView 是统一主窗口唯一的 c.Root() 宿主：左侧 56px 窄图标 Rail，右侧当前激活页。
+func (s *State) mainWindowView(c *ui.Context) {
+	s.useDesign(c)
+	c.OnShortcut(ui.Cmd, ui.KeyComma, func() {
+		s.selectMainPage(presentation.PageSettings)
+	})
+	if ui.Cmd != ui.Ctrl {
+		c.OnShortcut(ui.Ctrl, ui.KeyComma, func() {
+			s.selectMainPage(presentation.PageSettings)
+		})
+	}
+
+	c.Root().Background(presentation.ColorCanvas).Children(func() {
+		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+			primary, bottom := s.mainRailItems()
+			presentation.AppRail(c, s.mainPage, primary, bottom, s.selectMainPage)
+			ui.Column(c).Fill().Grow(1).Background(presentation.ColorCanvas).Children(func() {
+				s.activeMainPageView(c)
+			})
+		})
+		s.updateCheckDialogView(c)
+	})
+}
+
+func (s *State) mainRailItems() (primary []presentation.RailItem, bottom []presentation.RailItem) {
+	primary = append(primary, presentation.RailItem{
+		Target: presentation.PageDashboard,
+		Label:  "看板",
+		Mark:   s.layoutMark,
+	})
+	if s.diaryUI != nil {
+		primary = append(primary, presentation.RailItem{
+			Target: presentation.PageDiary,
+			Label:  "日记",
+			Mark:   s.diaryMark,
+		})
+	}
+	if s.flashUI != nil {
+		primary = append(primary, presentation.RailItem{
+			Target: presentation.PageFlash,
+			Label:  "便签",
+			Mark:   s.flashMark,
+		})
+	}
+	if s.clipboard != nil {
+		primary = append(primary, presentation.RailItem{
+			Target: presentation.PageTools,
+			Label:  "工具",
+			Mark:   s.clipboardMark,
+		})
+	}
+	bottom = append(bottom, presentation.RailItem{
+		Target: presentation.PageSettings,
+		Label:  "设置",
+		Mark:   s.settingsMark,
+	})
+	return primary, bottom
+}
+
+func (s *State) activeMainPageView(c *ui.Context) {
+	switch s.mainPage {
+	case presentation.PageDiary:
+		if s.diaryUI != nil {
+			s.diaryUI.PageView(c)
+			return
+		}
+	case presentation.PageFlash:
+		if s.flashUI != nil {
+			s.flashUI.PageView(c)
+			return
+		}
+	case presentation.PageTools:
+		s.toolsPageView(c)
+		return
+	case presentation.PageSettings:
+		s.settingsPageView(c)
+		return
+	}
+	s.dashboardPageView(c)
+}

@@ -367,7 +367,50 @@ func TestStateAutoSyncSkipsEditingAndRespectsCooldown(t *testing.T) {
 	s.ed.markdown = "尚未退出编辑"
 	s.ed.dirty = true
 	s.ShutdownBeforeQuit()
+	// 退出前草稿测试结束。
 	if pushCalls.Load() != 3 {
 		t.Fatalf("ShutdownBeforeQuit expected push=3, got %d", pushCalls.Load())
+	}
+}
+
+func TestStateUTCClockMatchesLocalTodayAndRollsOverAcrossMonth(t *testing.T) {
+	// 模拟 SystemClock 返回 UTC 时间，且本地时间可能与 UTC 差一天（如东八区凌晨）。
+	utcNow := time.Date(2026, 11, 30, 17, 30, 0, 0, time.UTC)
+	clk := &stepClock{at: utcNow}
+
+	dir := t.TempDir()
+	sec := diary.NewSection()
+	prefs, err := settings.New(filepath.Join(dir, "settings.json"), sec)
+	if err != nil {
+		t.Fatalf("settings.New: %v", err)
+	}
+	svc, err := diary.OpenService(dir, sec, prefs, noopSecrets{}, httpc.New(httpc.Options{}), clk)
+	if err != nil {
+		t.Fatalf("OpenService: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	s := New(svc, presentation.Host{RunOnMain: func(fn func()) { _ = fn }}, nil, nil)
+
+	localToday := diary.Today(utcNow)
+	s.SelectDay(localToday)
+	if !s.filterByDate || s.selectedDate != localToday {
+		t.Fatalf("SelectDay must allow local today %v even with UTC clock %v", localToday, utcNow)
+	}
+	s.NewEntry(localToday)
+	s.ed.title = "凌晨日记"
+	s.ed.markdown = "跨时区保存校验"
+	if err := s.SaveNow(); err != nil {
+		t.Fatalf("SaveNow for local today should succeed with UTC clock: %v", err)
+	}
+
+	// 退出日期筛选后把时钟拨到次月，Reload 应自动滚动月历与默认选中日到新的今天。
+	s.ClearDateFilter()
+	s.DoneEditing()
+	clk.Advance(48 * time.Hour)
+	nextToday := diary.Today(clk.Now())
+	s.Reload()
+	if s.shownMonth != nextToday.MonthValue() || s.selectedDate != nextToday {
+		t.Fatalf("expected calendar rollover to %v / %v, got month=%v date=%v",
+			nextToday.MonthValue(), nextToday, s.shownMonth, s.selectedDate)
 	}
 }

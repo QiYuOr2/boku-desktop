@@ -24,7 +24,9 @@ func (s *State) quickLayoutBlocks(c *ui.Context) {
 		case "bilibili":
 			s.bilibiliUpdates(c)
 		case "playtime":
-			s.playtimePanel.Draw(c, s.playtime)
+			s.playtimePanel.DrawCompact(c, s.playtime, func() {
+				s.openMainPage(presentation.PageDashboard)
+			})
 		}
 	}
 }

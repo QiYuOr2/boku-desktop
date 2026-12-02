@@ -132,7 +132,7 @@ func TestServiceFetchesWatchingAnimeAndTodayEpisodes(t *testing.T) {
 			if r.URL.Query().Get("subject_id") != "7" || r.URL.Query().Get("type") != "0" {
 				t.Errorf("query = %s", r.URL.RawQuery)
 			}
-			_, _ = w.Write([]byte(`{"data":[{"id":8,"type":0,"sort":2,"name_cn":"昨天的第二集","airdate":"2026-10-19"},{"id":9,"type":0,"sort":3,"name_cn":"第三集","airdate":"2026-10-20"}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"id":8,"type":0,"sort":2,"name_cn":"昨天的第二集","airdate":"2026-10-19"},{"id":9,"type":0,"sort":3,"name_cn":"第三集","airdate":"2026-10-20"},{"id":10,"type":0,"sort":4,"name_cn":"第四集","airdate":"2026-10-27"},{"id":11,"type":0,"sort":5,"name_cn":"超出一周","airdate":"2026-10-28"}]}`))
 		default:
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -147,13 +147,13 @@ func TestServiceFetchesWatchingAnimeAndTodayEpisodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 上海时间 00:30，昨天的日期必须已被排除。
+	// 上海时间 00:30，昨天的日期和超过未来 7 天的日期都必须被排除；今天与未来 7 天内的按日期升序保留。
 	s.now = func() time.Time { return time.Date(2026, 10, 19, 16, 30, 0, 0, time.UTC) }
 	if err := s.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	items, _, _, err := s.View()
-	if err != nil || len(items) != 1 || items[0].SubjectName != "测试动画" {
+	if err != nil || len(items) != 2 || items[0].EpisodeID != 9 || items[1].EpisodeID != 10 {
 		t.Fatalf("view = %#v, %v", items, err)
 	}
 }

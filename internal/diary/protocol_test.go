@@ -37,6 +37,14 @@ func TestValidSyncFixturesDecode(t *testing.T) {
 	if req, err := DecodePushRequest(syncFixture(t, "push_request.json")); err != nil || len(req.Mutations) != 3 {
 		t.Fatalf("push_request: len=%d err=%v", len(req.Mutations), err)
 	}
+	if req, err := DecodePushRequest(syncFixture(t, "push_request_attachment_metadata.json")); err != nil || len(req.Mutations) != 1 {
+		t.Fatalf("push_request_attachment_metadata: len=%d err=%v", len(req.Mutations), err)
+	} else {
+		p, err := DecodeDiaryEntryPayload(req.Mutations[0].Payload)
+		if err != nil || len(p.Attachments) != 1 || p.Attachments[0].Metadata == nil || p.Attachments[0].Metadata.ISO == nil || *p.Attachments[0].Metadata.ISO != 100 {
+			t.Fatalf("push_request_attachment_metadata payload: %+v err=%v", p.Attachments, err)
+		}
+	}
 	if resp, err := DecodePushResponse(syncFixture(t, "push_response_mixed.json")); err != nil || len(resp.Results) != 3 {
 		t.Fatalf("push_response_mixed: len=%d err=%v", len(resp.Results), err)
 	}
@@ -97,6 +105,7 @@ func TestMalformedSyncFixturesRejected(t *testing.T) {
 		{"malformed_push_conflict_without_current.json", func(b []byte) error { _, err := DecodePushResponse(b); return err }},
 		{"malformed_push_unknown_status.json", func(b []byte) error { _, err := DecodePushResponse(b); return err }},
 		{"malformed_push_attachment_missing_mime.json", func(b []byte) error { _, err := DecodePushRequest(b); return err }},
+		{"malformed_push_attachment_bad_coordinate.json", func(b []byte) error { _, err := DecodePushRequest(b); return err }},
 		{"malformed_attachment_bad_sha256.json", func(b []byte) error { _, err := DecodeAttachmentUploadRequest(b); return err }},
 		{"malformed_error_missing_code.json", func(b []byte) error { _, err := DecodeError(b); return err }},
 	}

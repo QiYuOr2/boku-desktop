@@ -81,7 +81,8 @@ func main() {
 	}
 
 	quickWindowLayout := preferences.NewQuickWindowLayout()
-	panels, animeUpdates, bilibiliUpdates, secrets, clipboard, translate, own, appearance, prefs, playtimeRecorder, flashes, diaryService, liveSession, err := services(userData, version, quickWindowLayout)
+	dashboardLayout := preferences.NewDashboardLayout()
+	panels, animeUpdates, bilibiliUpdates, secrets, clipboard, translate, own, appearance, prefs, playtimeRecorder, flashes, diaryService, liveSession, err := services(userData, version, quickWindowLayout, dashboardLayout)
 	if err != nil {
 		log.Fatalf("boku: %v", err)
 	}
@@ -141,6 +142,8 @@ func main() {
 		AppearanceStore:        prefs,
 		QuickWindowLayout:      quickWindowLayout,
 		QuickWindowLayoutStore: prefs,
+		DashboardLayout:        dashboardLayout,
+		DashboardLayoutStore:   prefs,
 		ApplyAppearance: func(mode app.AppearanceMode) {
 			mygo.Theme.SetSource(app.ThemeSource(mode))
 			// 强制外观会遮蔽桌面自身的外观（对 Theme.IsDark 而言），取消强制（自动）后又重新显露。趁新来源生效时立即重读，使选择「自动」显示桌面外观，而不是上次被告知的那个。
@@ -168,9 +171,10 @@ func main() {
 				state.Activate()
 			}
 		})
-		// 用户可能刚在系统设置里打开了辅助功能开关；返回本应用时正是停止显示请求的时机。
+		// 用户可能刚在系统设置里打开了辅助功能或登录项开关；返回本应用时同步刷新。
 		mygo.App.OnDidBecomeActive(func() {
 			state.RefreshSelectionAccess()
+			state.RefreshAutostart()
 		})
 	}
 
@@ -252,10 +256,26 @@ func main() {
 // services 在窗口出现之前装配好一切：凭据存储、设置、系统剪贴板、HTTP 客户端、Provider 注册表、面板与翻译工具。
 //
 // 独立成函数是为了让测试检查接线——Provider 与 Adapter 不匹配，或面板破坏了 Provider 的契约，都属于启动错误，值得在没有图形会话时捕获。
-func services(userData, version string, layouts ...*preferences.QuickWindowLayout) (*panel.Panels, *anime.Service, *bilibili.Service, *credential.Secrets, *clipboard.Clipboard, *translate.Translate, *ownServices, *preferences.Appearance, *settings.Store, *playtime.Recorder, *flash.Service, *diary.Service, *live.Service, error) {
-	quickWindowLayout := preferences.NewQuickWindowLayout()
-	if len(layouts) > 0 && layouts[0] != nil {
-		quickWindowLayout = layouts[0]
+func services(userData, version string, extraSections ...settings.Section) (*panel.Panels, *anime.Service, *bilibili.Service, *credential.Secrets, *clipboard.Clipboard, *translate.Translate, *ownServices, *preferences.Appearance, *settings.Store, *playtime.Recorder, *flash.Service, *diary.Service, *live.Service, error) {
+	var quickWindowLayout *preferences.QuickWindowLayout
+	var dashboardLayout *preferences.DashboardLayout
+	for _, section := range extraSections {
+		switch s := section.(type) {
+		case *preferences.QuickWindowLayout:
+			if s != nil {
+				quickWindowLayout = s
+			}
+		case *preferences.DashboardLayout:
+			if s != nil {
+				dashboardLayout = s
+			}
+		}
+	}
+	if quickWindowLayout == nil {
+		quickWindowLayout = preferences.NewQuickWindowLayout()
+	}
+	if dashboardLayout == nil {
+		dashboardLayout = preferences.NewDashboardLayout()
 	}
 	// 凭据：独立文件，绝不入库。存储只在此处命名。
 	//
@@ -295,6 +315,7 @@ func services(userData, version string, layouts ...*preferences.QuickWindowLayou
 		playtimeSettings,
 		appearance,
 		quickWindowLayout,
+		dashboardLayout,
 		liveSettings,
 	)
 	if err != nil {

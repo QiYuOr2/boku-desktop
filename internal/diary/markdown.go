@@ -35,6 +35,150 @@ var validStyleSizes = map[string]bool{
 	"small": true, "large": true,
 }
 
+// AttachmentSchemePrefix 是正文内嵌本地附件图片的稳定引用协议前缀。
+const AttachmentSchemePrefix = "boku-attachment://"
+
+// BodySegment 是正文按独立内嵌附件行拆分后的片段：要么是普通 Markdown 文本，要么是本地附件引用。
+type BodySegment struct {
+	Text         string
+	AttachmentID string
+	Alt          string
+}
+
+// ParseAttachmentURI 解析 boku-attachment://<uuid> 引用，返回小写规范 UUID。
+func ParseAttachmentURI(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) <= len(AttachmentSchemePrefix) || !strings.EqualFold(trimmed[:len(AttachmentSchemePrefix)], AttachmentSchemePrefix) {
+		return "", false
+	}
+	id := strings.ToLower(trimmed[len(AttachmentSchemePrefix):])
+	if !IsID(id) {
+		return "", false
+	}
+	return id, true
+}
+
+// AttachmentRefLine 返回独占一行的本地附件 Markdown 引用。
+func AttachmentRefLine(id string) string {
+	return "![](" + AttachmentSchemePrefix + strings.ToLower(strings.TrimSpace(id)) + ")"
+}
+
+// SplitBodySegments 按独立成行的本地附件引用拆分正文（跳过代码块围栏）。
+func SplitBodySegments(markdown string) []BodySegment {
+	var (
+		segments []BodySegment
+		textBuf  []string
+		inFence  bool
+	)
+	flush := func() {
+		body := strings.Trim(strings.Join(textBuf, "\n"), "\n")
+		if strings.TrimSpace(body) != "" {
+			segments = append(segments, BodySegment{Text: body})
+		}
+		textBuf = textBuf[:0]
+	}
+	for _, line := range strings.Split(NormalizeLineEndings(markdown), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if isFence(trimmed) {
+			textBuf = append(textBuf, line)
+			inFence = !inFence
+			continue
+		}
+		if !inFence {
+			if id, alt, ok := attachmentOnlyLine(trimmed); ok {
+				flush()
+				segments = append(segments, BodySegment{AttachmentID: id, Alt: alt})
+				continue
+			}
+		}
+		textBuf = append(textBuf, line)
+	}
+	flush()
+	return segments
+}
+
+// ReferencedAttachmentIDs 返回正文作为独立内嵌块渲染的本地附件 ID 集合，供阅读页底部去重。
+func ReferencedAttachmentIDs(markdown string) map[string]bool {
+	ids := map[string]bool{}
+	for _, seg := range SplitBodySegments(markdown) {
+		if seg.AttachmentID != "" {
+			ids[seg.AttachmentID] = true
+		}
+	}
+	return ids
+}
+
+// InsertAttachmentRef 在正文末尾另起一行插入本地附件引用。
+func InsertAttachmentRef(markdown, id string) string {
+	line := AttachmentRefLine(id)
+	normalized := NormalizeLineEndings(markdown)
+	if strings.TrimSpace(normalized) == "" {
+		return line + "\n"
+	}
+	if strings.HasSuffix(normalized, "\n\n") {
+		return normalized + line + "\n"
+	}
+	if strings.HasSuffix(normalized, "\n") {
+		return normalized + "\n" + line + "\n"
+	}
+	return normalized + "\n\n" + line + "\n"
+}
+
+// RemoveAttachmentRef 从正文中删除指定附件 ID 的独立引用行。
+func RemoveAttachmentRef(markdown, id string) string {
+	target := strings.ToLower(strings.TrimSpace(id))
+	if target == "" {
+		return markdown
+	}
+	lines := strings.Split(NormalizeLineEndings(markdown), "\n")
+	out := make([]string, 0, len(lines))
+	inFence := false
+	removed := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if isFence(trimmed) {
+			inFence = !inFence
+			out = append(out, line)
+			continue
+		}
+		if !inFence {
+			if refID, _, ok := attachmentOnlyLine(trimmed); ok && refID == target {
+				removed = true
+				if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+					out = out[:len(out)-1]
+				}
+				continue
+			}
+		}
+		out = append(out, line)
+	}
+	if !removed {
+		return markdown
+	}
+	joined := strings.Join(out, "\n")
+	for strings.Contains(joined, "\n\n\n") {
+		joined = strings.ReplaceAll(joined, "\n\n\n", "\n\n")
+	}
+	return strings.Trim(joined, "\n")
+}
+
+func attachmentOnlyLine(trimmed string) (string, string, bool) {
+	if trimmed == "" {
+		return "", "", false
+	}
+	loc := mdImageRe.FindStringSubmatchIndex(trimmed)
+	if loc == nil || loc[0] != 0 || loc[1] != len(trimmed) {
+		return "", "", false
+	}
+	alt := trimmed[loc[2]:loc[3]]
+	src := trimmed[loc[4]:loc[5]]
+	id, ok := ParseAttachmentURI(src)
+	if !ok {
+		return "", "", false
+	}
+	return id, alt, true
+}
+
 // Summary 生成日记卡片的纯文本摘要：跳过代码块、剥离 Markdown 与 <c>/<s> 样式标签。
 func Summary(markdown string, limit int) string {
 	if limit <= 0 {

@@ -17,7 +17,7 @@ type quickLayoutEntry struct {
 func (s *LayoutState) SettingsView(c *ui.Context, head *ui.Handle) {
 	presentation.Inset(c, func() {
 		presentation.Stacked(c, presentation.RowGap, func() {
-			presentation.SectionHead(c, head, s.layoutMark, presentation.ColorTextMuted, "面板布局", "")
+			presentation.SectionHead(c, head, s.layoutMark, presentation.ColorTextMuted, "悬浮窗布局", "")
 			ui.Column(c).FillWidth().Children(func() {
 				for index, entry := range s.entries() {
 					s.quickLayoutDropZone(c, entry.id, index == 0)

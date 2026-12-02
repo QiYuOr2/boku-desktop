@@ -68,6 +68,43 @@ func TestServicesLoadAndPersistQuickWindowLayout(t *testing.T) {
 	}
 }
 
+func TestServicesLoadAndPersistDashboardLayout(t *testing.T) {
+	userData := t.TempDir()
+	dash := preferences.NewDashboardLayout()
+	_, _, _, _, _, _, _, _, prefs, recorder, _, diarySvc, _, err := services(userData, "test", dash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(recorder.Stop)
+	if diarySvc != nil {
+		t.Cleanup(func() { _ = diarySvc.Close() })
+	}
+	avail := []string{preferences.DashboardBlockDeepSeek, preferences.DashboardBlockClipboard}
+	dash.Resize(preferences.DashboardBlockDeepSeek, 3, 2, avail)
+	dash.Place(preferences.DashboardBlockClipboard, 3, 0, avail)
+	if err := dash.Save(context.Background(), prefs); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded := preferences.NewDashboardLayout()
+	_, _, _, _, _, _, _, _, _, again, _, diaryAgain, _, err := services(userData, "test", reloaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(again.Stop)
+	if diaryAgain != nil {
+		t.Cleanup(func() { _ = diaryAgain.Close() })
+	}
+	ds, _ := reloaded.Item(preferences.DashboardBlockDeepSeek)
+	if ds.ColSpan != 3 || ds.RowSpan != 2 {
+		t.Fatalf("reloaded deepseek = %+v, want 3×2", ds)
+	}
+	clip, _ := reloaded.Item(preferences.DashboardBlockClipboard)
+	if clip.Col != 3 || clip.Row != 0 {
+		t.Fatalf("reloaded clipboard = %+v, want (3,0)", clip)
+	}
+}
+
 // 装配是 Provider 与 Adapter、面板与 Provider 唯一可能配错的地方；这属于启动错误，无需窗口即可检查。
 func TestServicesAssembleThePanels(t *testing.T) {
 	userData := t.TempDir()

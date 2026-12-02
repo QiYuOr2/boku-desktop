@@ -2,6 +2,7 @@ package presentation
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 
@@ -405,8 +406,17 @@ var (
 	PlayHeat4   = LightPalette.playHeat4
 )
 
+var (
+	designApplied bool
+	designDark    bool
+)
+
 // ApplyDesign 为即将构建窗口的那一趟安装一个外观。它是上面颜色的唯一写入者。
 func ApplyDesign(dark bool) {
+	if designApplied && designDark == dark {
+		return
+	}
+	designApplied, designDark = true, dark
 	p := LightPalette
 	if dark {
 		p = DarkPalette
@@ -597,13 +607,13 @@ const (
 	SizeIcon = 20.0
 )
 
-// Theme 为 MyGo 自有控件配色：其勾选框、输入框、焦点环、滚动条与分隔线取这些值，
-// 使框架绘制的控件与本文件组装的构件读起来是同一套设计。
-//
-// 它取自与视图相同的调色板，而非框架自己的深色主题：勾选框由 MyGo 绘制，
-// 它必须是按钮旁同一表面上的品牌绿。框架调色板只是 Boku 未命名属性
-// （滚动条、反色、间距）的起点，不是第二套颜色。
-func Theme(dark bool) *ui.Theme {
+var (
+	themesOnce sync.Once
+	lightTheme *ui.Theme
+	darkTheme  *ui.Theme
+)
+
+func buildTheme(dark bool) *ui.Theme {
 	p := LightPalette
 	base := ui.LightTheme()
 	if dark {
@@ -638,6 +648,24 @@ func Theme(dark bool) *ui.Theme {
 	// 英文或日文 Windows 选到的字体与中文的不同。
 	base.Font = UiFontFamily
 	return base
+}
+
+// Theme 为 MyGo 自有控件配色：其勾选框、输入框、焦点环、滚动条与分隔线取这些值，
+// 使框架绘制的控件与本文件组装的构件读起来是同一套设计。
+//
+// 它取自与视图相同的调色板，而非框架自己的深色主题：勾选框由 MyGo 绘制，
+// 它必须是按钮旁同一表面上的品牌绿。框架调色板只是 Boku 未命名属性
+// （滚动条、反色、间距）的起点，不是第二套颜色。
+// 返回只读缓存对象，避免每帧重复分配主题。
+func Theme(dark bool) *ui.Theme {
+	themesOnce.Do(func() {
+		lightTheme = buildTheme(false)
+		darkTheme = buildTheme(true)
+	})
+	if dark {
+		return darkTheme
+	}
+	return lightTheme
 }
 
 // UiFontFamily 是应用文本所用的字体族：设计自己的字体栈，按一贯方式请求系统

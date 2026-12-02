@@ -42,25 +42,47 @@ func (s *State) ProviderMark(id string) presentation.PanelMark { return s.provid
 func (s *State) Block(c *ui.Context, panelID string, dark bool) {
 	s.dark = dark
 	c.Key(panelID)
-	s.panelBlock(c, s.panelService.View(panelID))
+	presentation.QuickBlock(c, func() {
+		s.panelBody(c, s.panelService.View(panelID), false)
+	})
+}
+
+// Content 只绘制面板内部内容（不含 QuickBlock 外框），供主窗口看板在 Bento 卡片内复用：
+// 数值类面板（如 DeepSeek）在主窗口直接展开明细，不再折叠；额度类面板均匀舒展进度条。
+func (s *State) Content(c *ui.Context, panelID string, dark bool) {
+	s.dark = dark
+	c.Key("content-" + panelID)
+	s.panelBody(c, s.panelService.View(panelID), true)
 }
 
 func (s *State) panelBlock(c *ui.Context, view panel.View) {
 	presentation.QuickBlock(c, func() {
-		ui.Column(c).FillWidth().Gap(float32(8)).Children(func() {
-			s.panelHead(c, view)
-			if IsQuota(view) {
-				s.quotaBody(c, view)
-				return
-			}
-			s.cardNumbers(c, view)
-		})
+		s.panelBody(c, view, false)
+	})
+}
+
+func (s *State) panelBody(c *ui.Context, view panel.View, expanded bool) {
+	gap := float32(8)
+	if expanded {
+		gap = 10
+	}
+	col := ui.Column(c).FillWidth().Gap(gap)
+	if expanded {
+		col = col.FillHeight().Justify(ui.SpaceBetween)
+	}
+	col.Children(func() {
+		s.panelHead(c, view, expanded)
+		if IsQuota(view) {
+			s.quotaBody(c, view, expanded)
+			return
+		}
+		s.cardNumbers(c, view, expanded)
 	})
 }
 
 // panelHead 是区块首行：图标与名称，右侧是数据时间与刷新入口。
-// 额度区块会把账户档位作为徽标放在名称旁，下一行是窗口周期、重置时间与用量。
-func (s *State) panelHead(c *ui.Context, view panel.View) {
+// 额度区块在紧凑悬浮窗里会把首条窗口标题紧贴在头部下；主窗口宽画布下改由 quotaBody 统一排版进度条，避免顶部拥挤底部留白。
+func (s *State) panelHead(c *ui.Context, view panel.View, expanded bool) {
 	ui.Column(c).FillWidth().Gap(float32(2)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
@@ -82,7 +104,7 @@ func (s *State) panelHead(c *ui.Context, view panel.View) {
 				s.RefreshPanelAsync(view.Panel.ID, true)
 			}
 		})
-		if !IsQuota(view) {
+		if !IsQuota(view) || expanded {
 			return
 		}
 		line, used := quotaTitle(read(view), view.Snapshot.ObservedAt), ""
@@ -150,7 +172,7 @@ func (s *State) providerMark(providerID string) presentation.PanelMark {
 // 进度条填充的是「已用」而非「剩余」：面板指标是剩余份额（见 provider 合约 §7），
 // 随窗口消耗而增长的进度条更符合直觉。失败、空结果和未知窗口都不画填充，
 // 这样「已用 0%」是一个答案，而不是缺失的答案。
-func (s *State) quotaBody(c *ui.Context, view panel.View) {
+func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool) {
 	switch {
 	case view.NeedsCredentials():
 		if s.panelService.HasDeviceLogin(view.Panel.ProviderID) {
@@ -177,23 +199,47 @@ func (s *State) quotaBody(c *ui.Context, view panel.View) {
 		if known {
 			label = "已用 " + strconv.FormatInt(used, 10) + "%"
 		}
-		// 进度条使用区块自身的颜色，让额度读起来像是该区块的一部分。
 		mark := s.providerMark(view.Panel.ProviderID)
-		presentation.ProgressBar(c, used, mark.Bar, label, "已用额度")
 		windows := readWindows(view)
-		if len(windows) > 1 && windows[1].hasLeft {
-			long := windows[1]
-			used := 100 - long.remaining
-			ui.Column(c).FillWidth().Gap(float32(4)).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					presentation.CardNote(c, quotaTitle(long, view.Snapshot.ObservedAt))
-					ui.Spacer(c)
-					ui.Text(c, "已用 "+strconv.FormatInt(used, 10)+"%").
-						FontSize(presentation.SizeQuickFine).TextColor(presentation.PanelFaint).SingleLine()
-				})
-				presentation.ProgressBar(c, used, mark.Bar, "已用 "+strconv.FormatInt(used, 10)+"%", "长周期已用额度")
-			})
+		barGap := float32(8)
+		if expanded {
+			barGap = 10
 		}
+		ui.Column(c).FillWidth().Gap(barGap).Children(func() {
+			if expanded {
+				line := quotaTitle(read(view), view.Snapshot.ObservedAt)
+				ui.Column(c).FillWidth().Gap(float32(4)).Children(func() {
+					if line != "" || known {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+							if line != "" {
+								presentation.CardNote(c, line)
+							}
+							ui.Spacer(c)
+							if known {
+								ui.Text(c, label).FontSize(presentation.SizeQuickFine).TextColor(presentation.PanelFaint).SingleLine()
+							}
+						})
+					}
+					presentation.ProgressBar(c, used, mark.Bar, label, "已用额度")
+				})
+			} else {
+				// 进度条使用区块自身的颜色，让额度读起来像是该区块的一部分。
+				presentation.ProgressBar(c, used, mark.Bar, label, "已用额度")
+			}
+			if len(windows) > 1 && windows[1].hasLeft {
+				long := windows[1]
+				longUsed := 100 - long.remaining
+				ui.Column(c).FillWidth().Gap(float32(4)).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+						presentation.CardNote(c, quotaTitle(long, view.Snapshot.ObservedAt))
+						ui.Spacer(c)
+						ui.Text(c, "已用 "+strconv.FormatInt(longUsed, 10)+"%").
+							FontSize(presentation.SizeQuickFine).TextColor(presentation.PanelFaint).SingleLine()
+					})
+					presentation.ProgressBar(c, longUsed, mark.Bar, "已用 "+strconv.FormatInt(longUsed, 10)+"%", "长周期已用额度")
+				})
+			}
+		})
 	}
 
 	// 刷新失败时进度条仍留在屏幕上：旧答案只要标明是旧的，就比没有好。
@@ -287,8 +333,8 @@ func loginFailure(err error, name string) string {
 }
 
 // cardNumbers 只绘制卡片确实拥有的内容：空状态（无凭据、无快照、失败）给出操作提示
-// 而非数字；有快照时显示其标题指标，较小的数字折叠起来，等用户主动展开。
-func (s *State) cardNumbers(c *ui.Context, view panel.View) {
+// 而非数字；有快照时在悬浮窗折叠明细，在主窗口看板中直接展开明细。
+func (s *State) cardNumbers(c *ui.Context, view panel.View, alwaysExpand bool) {
 	switch {
 	case view.NeedsCredentials():
 		ui.Column(c).FillWidth().Gap(float32(10)).Children(func() {
@@ -306,7 +352,7 @@ func (s *State) cardNumbers(c *ui.Context, view panel.View) {
 			ui.Text(c, "正在获取…").FontSize(presentation.SizeBody).TextColor(presentation.ColorTextMuted)
 		})
 	default:
-		balance(c, view, &s.detailsOpen)
+		balance(c, view, &s.detailsOpen, alwaysExpand)
 	}
 
 	// 刷新失败时数字仍留在屏幕上：旧答案只要标明是旧的，就比没有好；
@@ -319,8 +365,8 @@ func (s *State) cardNumbers(c *ui.Context, view panel.View) {
 	}
 }
 
-// balance 绘制面板的数字：标题指标，其余折叠在其下。
-func balance(c *ui.Context, view panel.View, detailsOpen *bool) {
+// balance 绘制面板的数字：悬浮窗内折叠次要指标，主窗口看板直接平铺展示明细。
+func balance(c *ui.Context, view panel.View, detailsOpen *bool, alwaysExpand bool) {
 	if len(view.Metrics) == 0 {
 		return
 	}
@@ -332,14 +378,17 @@ func balance(c *ui.Context, view panel.View, detailsOpen *bool) {
 			value: formatMetric(view.Snapshot, metric),
 		})
 	}
-	if len(rows) == 0 {
-		// 没有可折叠的内容：背后空无一物的展开控件就是欺骗用户。
-		detailsOpen = nil
+	toggle := detailsOpen
+	if len(rows) == 0 || alwaysExpand {
+		toggle = nil
 	}
 
-	ui.Column(c).FillWidth().Children(func() {
-		balanceHeadline(c, view, headline, detailsOpen)
-		if detailsOpen == nil || !*detailsOpen {
+	ui.Column(c).FillWidth().Gap(float32(8)).Children(func() {
+		balanceHeadline(c, view, headline, toggle)
+		if len(rows) == 0 {
+			return
+		}
+		if !alwaysExpand && (detailsOpen == nil || !*detailsOpen) {
 			return
 		}
 		metricRows(c, rows)

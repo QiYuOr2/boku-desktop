@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -13,8 +12,9 @@ import (
 	"boku/internal/presentation"
 )
 
-// WindowView 构建桌面端独立日记窗口的双栏视图：左侧日历/搜索/快捷操作栏，右侧时间线/详情/编辑器。
-func (s *State) WindowView(c *ui.Context) {
+// PageView 构建可嵌入统一主窗口的日记双栏视图（不调用 c.Root()）：
+// 左侧日历/搜索/快捷操作栏，右侧时间线/详情/编辑器，灯箱覆盖于当前页容器内。
+func (s *State) PageView(c *ui.Context) {
 	s.onSearchTick()
 	if s.mode == modeEditor {
 		s.onEditorInputTick()
@@ -55,7 +55,7 @@ func (s *State) WindowView(c *ui.Context) {
 	dark := isDarkTheme(c)
 	p := paletteFor(dark)
 
-	c.Root().Background(p.paper).Children(func() {
+	ui.Box(c).Fill().Background(p.paper).Children(func() {
 		ui.Row(c).Fill().Children(func() {
 			s.sidebarView(c, p)
 			ui.Column(c).FillHeight().Grow(1).Background(p.paper).Children(func() {
@@ -210,20 +210,20 @@ func (s *State) calendarCardView(c *ui.Context, p diaryPalette, today diary.Date
 
 			// 自然月日期网格。
 			weeks := diary.CalendarGrid(s.shownMonth)
-			now := s.now()
 			for _, week := range weeks {
 				ui.Row(c).FillWidth().Children(func() {
 					for _, day := range week {
-						s.calendarDayCell(c, p, day, today, now)
+						s.calendarDayCell(c, p, day, today)
 					}
 				})
 			}
 		})
 }
 
-func (s *State) calendarDayCell(c *ui.Context, p diaryPalette, day, today diary.DateKey, now time.Time) {
+func (s *State) calendarDayCell(c *ui.Context, p diaryPalette, day, today diary.DateKey) {
+	c.Key("diary-cal-" + day.String())
 	inMonth := day.MonthValue() == s.shownMonth
-	isFuture := day.IsFuture(now)
+	isFuture := day.After(today)
 	isToday := day == today
 	isSelected := s.filterByDate && day == s.selectedDate
 	count := s.dayCounts[day]
@@ -374,6 +374,13 @@ func (s *State) timelineView(c *ui.Context, p diaryPalette) {
 				})
 		}
 
+		scrollKey := "diary-timeline-all"
+		if query != "" {
+			scrollKey = "diary-timeline-search-" + query
+		} else if s.filterByDate {
+			scrollKey = "diary-timeline-day-" + s.selectedDate.String()
+		}
+		c.Key(scrollKey)
 		ui.Scroll(c).Fill().Children(func() {
 			ui.Column(c).FillWidth().Padding(24, 28, 32, 28).Gap(20).Children(func() {
 				if s.loadErr != nil {
@@ -605,24 +612,26 @@ func (s *State) detailView(c *ui.Context, p diaryPalette, dark bool) {
 
 					ui.Box(c).FillWidth().Height(1).Background(p.rule)
 
-					// 正文由 MyGo 官方 ui/markdown 组件渲染（含 <c>/<s > 兼容钩子与按需 HTTPS 图片）。
+					// 正文由 MyGo 官方 ui/markdown 与本地内嵌图片穿插渲染（含 <c>/<s> 兼容钩子与按需 HTTPS 图片）。
 					if strings.TrimSpace(entry.Markdown) != "" {
-						markdown.View(c, entry.Markdown, s.markdownOptions(dark))
+						s.renderDiaryBody(c, p, dark, entry.Markdown, entry.Attachments)
 					} else {
 						ui.Text(c, "（无正文内容）").FontSize(13.5).TextColor(p.faint)
 					}
 
-					// 本地图片附件画廊。
-					if len(entry.Attachments) > 0 {
+					// 底部本地图片附件画廊自动过滤已被正文内嵌引用的附件（老日记全部照常显示）。
+					unreferenced := unreferencedAttachments(entry.Markdown, entry.Attachments)
+					if len(unreferenced) > 0 {
 						ui.Row(c).FillWidth().Wrap().Gap(10).Padding(8, 0, 0, 0).Children(func() {
-							for _, att := range entry.Attachments {
+							for _, att := range unreferenced {
 								c.Key(att.ID)
-								btn := ui.ButtonBase(c).Label(att.Filename).Cursor(ui.CursorPointer)
+								a := att
+								btn := ui.ButtonBase(c).Label(a.Filename).Cursor(ui.CursorPointer)
 								btn.Children(func() {
-									s.thumbnailBox(c, p, att.Filename, 148)
+									s.thumbnailBox(c, p, a.Filename, 148)
 								})
 								if btn.Clicked() {
-									s.OpenLightbox(att.Filename)
+									s.OpenLightbox(a.Filename)
 								}
 							}
 						})
@@ -706,8 +715,81 @@ func (s *State) thumbnailBox(c *ui.Context, p diaryPalette, filename string, siz
 	})
 }
 
+func (s *State) renderDiaryBody(c *ui.Context, p diaryPalette, dark bool, body string, attachments []diary.Attachment) {
+	byID := make(map[string]diary.Attachment, len(attachments))
+	for _, att := range attachments {
+		byID[strings.ToLower(att.ID)] = att
+	}
+	segments := diary.SplitBodySegments(body)
+	if len(segments) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(12).Children(func() {
+		for idx, seg := range segments {
+			c.Key(fmt.Sprintf("seg-%d-%s", idx, seg.AttachmentID))
+			if seg.AttachmentID != "" {
+				att, ok := byID[seg.AttachmentID]
+				if !ok {
+					continue
+				}
+				s.inlineAttachmentBlock(c, p, att, seg.Alt)
+				continue
+			}
+			markdown.View(c, seg.Text, s.markdownOptions(dark))
+		}
+	})
+}
+
+func (s *State) inlineAttachmentBlock(c *ui.Context, p diaryPalette, att diary.Attachment, alt string) {
+	bmp := s.attachmentBitmap(att.Filename)
+	label := alt
+	if label == "" {
+		label = att.Filename
+	}
+	btn := ui.ButtonBase(c).Label(label).FillWidth().Cursor(ui.CursorPointer)
+	btn.Children(func() {
+		if bmp != nil {
+			ui.Image(c, bmp).FillWidth().MaxHeight(420).Radius(10).Fit(ui.Contain)
+			return
+		}
+		status := "图片加载中…"
+		if s.svc != nil && !s.svc.AttachmentExists(att.Filename) {
+			status = "图片待同步"
+		} else if s.bitmapFailed[att.Filename] {
+			status = "图片无法预览"
+		}
+		ui.Box(c).FillWidth().Height(140).Radius(10).Background(p.chipFill).Border(1, p.rule).Center().Children(func() {
+			ui.Text(c, status).FontSize(12).TextColor(p.faint).SingleLine()
+		})
+	})
+	if btn.Clicked() {
+		s.OpenLightbox(att.Filename)
+	}
+}
+
+func unreferencedAttachments(body string, attachments []diary.Attachment) []diary.Attachment {
+	if len(attachments) == 0 {
+		return nil
+	}
+	referenced := diary.ReferencedAttachmentIDs(body)
+	if len(referenced) == 0 {
+		return attachments
+	}
+	out := make([]diary.Attachment, 0, len(attachments))
+	for _, att := range attachments {
+		if !referenced[strings.ToLower(att.ID)] {
+			out = append(out, att)
+		}
+	}
+	return out
+}
+
 func (s *State) lightboxView(c *ui.Context, p diaryPalette) {
 	bmp := s.attachmentBitmap(s.lightboxFilename)
+	att := s.lightboxAttachment()
+	infoLine := formatAttachmentInfoLine(att)
+	hasLocation := att != nil && att.Metadata != nil && att.Metadata.HasLocation()
+
 	ui.Column(c).Absolute().Fill().
 		Background(ui.RGBA(0, 0, 0, 0.78)).
 		Padding(28).
@@ -715,19 +797,112 @@ func (s *State) lightboxView(c *ui.Context, p diaryPalette) {
 		Justify(ui.Center).
 		Gap(14).
 		Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+				if hasLocation {
+					if presentation.DesignButton(c, "清除位置信息", presentation.ButtonSecondary).Clicked() {
+						s.ClearLightboxLocation()
+					}
+				}
 				if presentation.DesignButton(c, "关闭 (Esc)", presentation.ButtonSecondary).Clicked() {
 					s.CloseLightbox()
 				}
 			})
 			ui.Box(c).Grow(1).FillWidth().Center().Children(func() {
 				if bmp != nil {
-					ui.Image(c, bmp).MaxWidth(840).MaxHeight(540).Fit(ui.Contain).Radius(8)
+					ui.Image(c, bmp).MaxWidth(840).MaxHeight(520).Fit(ui.Contain).Radius(8)
 				} else {
 					ui.Text(c, "图片尚未下载或无法解码").FontSize(14).TextColor(ui.Hex("#FFFFFF"))
 				}
 			})
+			if infoLine != "" {
+				ui.Box(c).
+					Padding(8, 14).
+					Radius(8).
+					Background(ui.RGBA(0, 0, 0, 0.55)).
+					Children(func() {
+						ui.Text(c, infoLine).FontSize(12).TextColor(ui.Hex("#E5E5E5")).Wrap()
+					})
+			}
 		})
+}
+
+func formatAttachmentInfoLine(att *diary.Attachment) string {
+	if att == nil {
+		return ""
+	}
+	var parts []string
+	if m := att.Metadata; m != nil {
+		if m.CapturedAt != nil {
+			parts = append(parts, m.CapturedAt.Local().Format("2006-01-02 15:04"))
+		}
+		if m.Place != nil && strings.TrimSpace(*m.Place) != "" {
+			parts = append(parts, strings.TrimSpace(*m.Place))
+		} else if m.Latitude != nil && m.Longitude != nil {
+			parts = append(parts, fmt.Sprintf("%.4f, %.4f", *m.Latitude, *m.Longitude))
+		}
+		var camera []string
+		if m.CameraModel != nil && *m.CameraModel != "" {
+			if m.CameraMake != nil && *m.CameraMake != "" && !strings.Contains(strings.ToLower(*m.CameraModel), strings.ToLower(*m.CameraMake)) {
+				camera = append(camera, *m.CameraMake+" "+*m.CameraModel)
+			} else {
+				camera = append(camera, *m.CameraModel)
+			}
+		} else if m.CameraMake != nil && *m.CameraMake != "" {
+			camera = append(camera, *m.CameraMake)
+		}
+		if m.LensModel != nil && *m.LensModel != "" {
+			camera = append(camera, *m.LensModel)
+		}
+		if len(camera) > 0 {
+			parts = append(parts, strings.Join(camera, " "))
+		}
+		if m.FocalLengthMm != nil {
+			parts = append(parts, fmt.Sprintf("%dmm", *m.FocalLengthMm))
+		}
+		if m.Aperture != nil {
+			r := math.Round(*m.Aperture*10) / 10
+			if r == math.Trunc(r) {
+				parts = append(parts, fmt.Sprintf("f/%.0f", r))
+			} else {
+				parts = append(parts, fmt.Sprintf("f/%.1f", r))
+			}
+		}
+		if m.ExposureSeconds != nil {
+			sec := *m.ExposureSeconds
+			if sec >= 1 {
+				parts = append(parts, fmt.Sprintf("%.1fs", sec))
+			} else {
+				den := int(math.Round(1.0 / sec))
+				if den < 1 {
+					den = 1
+				}
+				parts = append(parts, fmt.Sprintf("1/%ds", den))
+			}
+		}
+		if m.ISO != nil {
+			parts = append(parts, fmt.Sprintf("ISO %d", *m.ISO))
+		}
+	}
+	if att.Width != nil && att.Height != nil && *att.Width > 0 && *att.Height > 0 {
+		parts = append(parts, fmt.Sprintf("%d × %d", *att.Width, *att.Height))
+	}
+	if att.Size != nil && *att.Size > 0 {
+		parts = append(parts, formatByteSize(*att.Size))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatByteSize(size int64) string {
+	const mb = 1024 * 1024
+	const kb = 1024
+	switch {
+	case size >= mb:
+		return fmt.Sprintf("%.1f MB", float64(size)/float64(mb))
+	case size >= kb:
+		return fmt.Sprintf("%.0f KB", float64(size)/float64(kb))
+	default:
+		return fmt.Sprintf("%d B", size)
+	}
 }
 
 // --- 小构件与文案格式化 ---

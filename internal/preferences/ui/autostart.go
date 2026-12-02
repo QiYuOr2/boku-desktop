@@ -13,7 +13,8 @@ import (
 // 本文件实现开机自启：设置 → 通用里的开关及其状态来源。
 //
 // 它不属于 Boku 自己的设置，settings.json 里没有对应键：是否开机启动由系统掌握，
-// 在 Boku 文件里再存一份会变成第二份真相并漂移。开关显示的始终是平台的回答，每帧读取。
+// 在 Boku 文件里再存一份会变成第二份真相并漂移。状态在设置窗口打开、获焦、应用回到前台
+// 及切换开关时向平台读取一次并缓存，避免滚动与悬停帧里反复触发 macOS SMAppService XPC。
 // 读写都是本地的（一个注册表值或一个系统登录项），因此开关在按下的那一帧就地作答，
 // 不经过网络设置那样的后台 goroutine。
 
@@ -23,48 +24,104 @@ type autostartStatus struct {
 	kind presentation.NoteKind
 }
 
-// autostartLauncher 构造开关要写入的开机启动项。
+type autostartSnapshot struct {
+	known   bool
+	on      bool
+	enabled bool
+	status  autostartStatus
+}
+
+// autostartLauncher 构造开关要写入的开机启动项。当前进程的可执行文件路径在运行期内不变，
+// 缓存一次避免每帧重复 os.Executable / EvalSymlinks。
 //
 // Windows 记下程序和「由系统启动」标记；macOS 登记应用包并忽略这两项。
 // 仍传 Label，是为了让 macOS 管理器找到旧机制写下的 launch agent。
 func (s *State) autostartLauncher() (autostart.Launcher, error) {
+	if s.launcherCached {
+		return s.launcher, s.launcherErr
+	}
 	exe, err := autostart.BinaryPath()
+	s.launcherCached = true
 	if err != nil {
+		s.launcherErr = err
 		return autostart.Launcher{}, err
 	}
-	return autostart.Launcher{
+	s.launcher = autostart.Launcher{
 		Label: autostartIdentifier,
 		Name:  "Boku",
 		Exe:   exe,
 		Arg:   autostart.OpenedAtLoginArg,
-	}, nil
+	}
+	return s.launcher, nil
 }
 
-// autostartState 是通用区绘制的内容：开关是否打开、能否绘制、下方提示。
-//
-// 每帧读取而非缓存：答案是本地的，若显示打开时的旧状态，就会成为这套设计刻意不保留的第二份真相。
+// RefreshAutostart 重新向平台读取开机自启状态；结果变化时通知宿主重绘。
+// 应在打开设置窗口、设置窗口获焦或应用回到前台时调用，而不是在视图帧中调用。
+func (s *State) RefreshAutostart() {
+	if s == nil || s.autostart == nil {
+		return
+	}
+	prev := s.autostartCache
+	next := s.readAutostart()
+	if prev.known && prev != next {
+		s.host.Refresh()
+	}
+}
+
+func (s *State) readAutostart() autostartSnapshot {
+	if s.autostart == nil {
+		s.autostartCache = autostartSnapshot{known: true}
+		return s.autostartCache
+	}
+	launcher, err := s.autostartLauncher()
+	if err != nil {
+		s.autostartCache = autostartSnapshot{
+			known:  true,
+			status: autostartStatus{text: "找不到程序本身：" + presentation.FriendlyError(err), kind: presentation.NoteDanger},
+		}
+		return s.autostartCache
+	}
+	on, err := s.autostart.Read(launcher)
+	switch {
+	case errors.Is(err, autostart.ErrUnsupported):
+		s.autostartCache = autostartSnapshot{
+			known:  true,
+			status: autostartStatus{text: autostartUnsupportedNote, kind: presentation.NotePlain},
+		}
+	case errors.Is(err, autostart.ErrNeedsApproval):
+		s.autostartCache = autostartSnapshot{
+			known:   true,
+			enabled: true,
+			status:  autostartStatus{text: autostartApprovalNote, kind: presentation.NotePlain},
+		}
+	case err != nil:
+		s.autostartCache = autostartSnapshot{
+			known:  true,
+			status: autostartStatus{text: "读不到开机启动的状态：" + presentation.FriendlyError(err), kind: presentation.NoteDanger},
+		}
+	default:
+		s.autostartCache = autostartSnapshot{
+			known:   true,
+			on:      on,
+			enabled: true,
+			status:  s.autostartStatus,
+		}
+	}
+	return s.autostartCache
+}
+
+// autostartState 返回通用区绘制所需的缓存状态；首次绘制尚未刷新时按需读一次平台。
 func (s *State) autostartState() (on, enabled bool, status autostartStatus) {
 	if s.autostart == nil {
 		return false, false, autostartStatus{}
 	}
-	launcher, err := s.autostartLauncher()
-	if err != nil {
-		return false, false, autostartStatus{text: "找不到程序本身：" + presentation.FriendlyError(err), kind: presentation.NoteDanger}
+	if !s.autostartCache.known {
+		s.readAutostart()
 	}
-	if !autostart.Available(s.autostart, launcher) {
-		return false, false, autostartStatus{text: autostartUnsupportedNote, kind: presentation.NotePlain}
-	}
-	on, err = s.autostart.Read(launcher)
-	if errors.Is(err, autostart.ErrNeedsApproval) {
-		return false, true, autostartStatus{text: autostartApprovalNote, kind: presentation.NotePlain}
-	}
-	if err != nil {
-		return false, false, autostartStatus{text: "读不到开机启动的状态：" + presentation.FriendlyError(err), kind: presentation.NoteDanger}
-	}
-	return on, true, s.autostartStatus
+	return s.autostartCache.on, s.autostartCache.enabled, s.autostartCache.status
 }
 
-// setAutostart 打开或关闭开机自启，并给出系统的回答。下一帧开关仍从同一来源绘制，
+// setAutostart 打开或关闭开机自启，并给出系统的回答。写入后立即向平台重读一次，
 // 因此系统拒绝的写入会显示为旧状态加一行原因，而不是开关动了、启动却没发生。
 func (s *State) setAutostart(on bool) {
 	if s.autostart == nil {
@@ -88,11 +145,13 @@ func (s *State) setAutostart(on bool) {
 		default:
 			s.autostartStatus = autostartStatus{text: "没能改成开机启动：" + presentation.FriendlyError(err), kind: presentation.NoteDanger}
 		}
+		s.readAutostart()
 		s.host.Refresh()
 		return
 	}
 	slog.Info("the login start was changed", "on", on)
 	s.autostartStatus = autostartStatus{}
+	s.readAutostart()
 	s.host.Refresh()
 }
 

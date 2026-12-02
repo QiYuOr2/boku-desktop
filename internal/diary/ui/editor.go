@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"boku/internal/diary"
 	"boku/internal/presentation"
@@ -179,9 +178,14 @@ func (s *State) editorView(c *ui.Context, p diaryPalette, dark bool) {
 									if thumb.Clicked() {
 										s.OpenLightbox(a.Filename)
 									}
-									if presentation.TextAction(c, "移除", presentation.ColorDanger).Clicked() {
-										s.RemoveAttachment(a.ID)
-									}
+									ui.Row(c).Gap(8).Children(func() {
+										if presentation.TextAction(c, "插入", p.secondary).Clicked() {
+											s.InsertAttachmentRef(a.ID)
+										}
+										if presentation.TextAction(c, "移除", presentation.ColorDanger).Clicked() {
+											s.RemoveAttachment(a.ID)
+										}
+									})
 								})
 							}
 						})
@@ -220,7 +224,7 @@ func (s *State) editorPreviewBody(c *ui.Context, p diaryPalette, dark bool) {
 		ui.Text(c, "正文为空").FontSize(13.5).TextColor(p.faint)
 		return
 	}
-	markdown.View(c, s.ed.markdown, s.markdownOptions(dark))
+	s.renderDiaryBody(c, p, dark, s.ed.markdown, s.ed.attachments)
 }
 
 func (s *State) editorInlinePanel(c *ui.Context, p diaryPalette, dark bool) {

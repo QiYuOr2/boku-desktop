@@ -13,6 +13,8 @@ type testAutostart struct {
 	// onErr 与 setErr 是各次回答的失败原因；nil 表示成功。
 	onErr  error
 	setErr error
+	// reads 记录 Read 被调用的次数，用来验证视图帧不会反复查询平台。
+	reads int
 	// writes 按发生顺序记录每次 Start 和 Stop。
 	writes []bool
 	// keys 记录开机启动被说成存放的位置。
@@ -20,6 +22,7 @@ type testAutostart struct {
 }
 
 func (a *testAutostart) Read(autostart.Launcher) (bool, error) {
+	a.reads++
 	if a.onErr != nil {
 		return false, a.onErr
 	}
@@ -55,16 +58,45 @@ func autostartState(t *testing.T, manager autostart.Manager) *State {
 	return state
 }
 
-func TestAutostartStateReadsThePlatform(t *testing.T) {
+func TestAutostartStateCachesReadsUntilRefreshed(t *testing.T) {
 	manager := &testAutostart{}
+	refreshes := 0
 	state := autostartState(t, manager)
+	state.host = presentation.Host{RequestRefresh: func() { refreshes++ }}
+
 	on, enabled, status := state.autostartState()
 	if !enabled || on || status.text != "" {
 		t.Fatalf("a start that is off = on %v, enabled %v, status %q; want off and enabled", on, enabled, status.text)
 	}
+	if manager.reads != 1 {
+		t.Fatalf("initial autostartState called Read %d times, want 1", manager.reads)
+	}
+
+	// 连续帧读取命中缓存，不再触发平台查询（避免滚动时每帧跑 SMAppService XPC）。
 	manager.on = true
+	if on, enabled, _ := state.autostartState(); !enabled || on {
+		t.Errorf("cached autostartState = on %v, enabled %v; want cached off", on, enabled)
+	}
+	if manager.reads != 1 {
+		t.Fatalf("repeated autostartState called Read %d times, want 1", manager.reads)
+	}
+
+	// 窗口获焦或回到前台时显式刷新，读到外部变更并触发重绘。
+	state.RefreshAutostart()
+	if manager.reads != 2 {
+		t.Fatalf("RefreshAutostart called Read %d times total, want 2", manager.reads)
+	}
+	if refreshes != 1 {
+		t.Errorf("RefreshAutostart requested %d refreshes on change, want 1", refreshes)
+	}
 	if on, enabled, _ := state.autostartState(); !enabled || !on {
-		t.Errorf("a start that is on = on %v, enabled %v; want both true", on, enabled)
+		t.Errorf("after RefreshAutostart = on %v, enabled %v; want both true", on, enabled)
+	}
+
+	// 状态未变时刷新不触发多余重绘。
+	state.RefreshAutostart()
+	if refreshes != 1 {
+		t.Errorf("unchanged RefreshAutostart requested %d refreshes, want 1", refreshes)
 	}
 }
 

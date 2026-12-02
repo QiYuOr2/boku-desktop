@@ -13,7 +13,7 @@ func TestQuickLayoutResolvesProviderAndSettingsEntry(t *testing.T) {
 		t.Fatalf("panel = %q, %v", id, found)
 	}
 	for _, page := range state.settingsPages() {
-		if page.kind == sectionQuickLayout && page.name == "面板布局" && page.build != nil {
+		if page.kind == sectionQuickLayout && page.name == "悬浮窗布局" && page.build != nil {
 			return
 		}
 	}
