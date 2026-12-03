@@ -588,7 +588,7 @@ func (s *State) dashboardCardBody(c *ui.Context, id string, cardWidth, cardHeigh
 		}
 	case preferences.DashboardBlockPlaytime:
 		if s.playtimePanel != nil && s.playtime != nil {
-			s.playtimePanel.DrawDashboard(c, s.playtime, cardWidth)
+			s.playtimePanel.DrawDashboard(c, s.playtime, cardWidth, cardHeight)
 		}
 	case preferences.DashboardBlockAnime:
 		s.animeUI.Content(c, s.readingDesign(s.tvMark), true)
@@ -675,15 +675,71 @@ func (s *State) saveDashboardLayout() {
 	s.Refresh()
 }
 
+type toolsTabKind uint8
+
+const (
+	toolsTabClipboard toolsTabKind = iota
+	toolsTabTranslation
+	toolsTabQR
+)
+
+type toolsTabItem struct {
+	kind  toolsTabKind
+	label string
+}
+
+func (s *State) availableToolsTabs() []toolsTabItem {
+	tabs := make([]toolsTabItem, 0, 3)
+	if s.clipboard != nil {
+		tabs = append(tabs, toolsTabItem{kind: toolsTabClipboard, label: "剪贴板历史"})
+	}
+	if s.translationUI != nil && s.translationUI.HasTranslationHistory() {
+		tabs = append(tabs, toolsTabItem{kind: toolsTabTranslation, label: "翻译历史"})
+	}
+	if s.translationUI != nil && s.translationUI.HasQRHistory() {
+		tabs = append(tabs, toolsTabItem{kind: toolsTabQR, label: "二维码记录"})
+	}
+	return tabs
+}
+
+func (s *State) activeToolsTab(tabs []toolsTabItem) toolsTabKind {
+	for _, tab := range tabs {
+		if tab.kind == s.toolsTab {
+			return tab.kind
+		}
+	}
+	return tabs[0].kind
+}
+
+func (s *State) selectToolsTab(kind toolsTabKind) {
+	if s.toolsTab == kind {
+		return
+	}
+	s.toolsTab = kind
+	switch kind {
+	case toolsTabTranslation:
+		if s.translationUI != nil {
+			s.translationUI.ReloadTranslationHistory()
+		}
+	case toolsTabQR:
+		if s.translationUI != nil {
+			s.translationUI.ReloadQRHistory()
+		}
+	}
+	s.Refresh()
+}
+
 // toolsPageView 是主窗口「工具」页：采用极简底线标签栏与画布一体化衔接（不画按钮式色块），
-// 首期仅提供剪贴板历史，不放未实现工具占位。
+// 承载剪贴板历史、翻译历史与二维码识别记录。
 func (s *State) toolsPageView(c *ui.Context) {
-	if s.clipboard == nil {
+	tabs := s.availableToolsTabs()
+	if len(tabs) == 0 {
 		presentation.PageShell(c, 720, func() {
-			presentation.EmptyState(c, "剪贴板工具不可用", "", nil)
+			presentation.EmptyState(c, "工具暂不可用", "", nil)
 		})
 		return
 	}
+	active := s.activeToolsTab(tabs)
 	ui.Column(c).Fill().Background(presentation.ColorCanvas).Children(func() {
 		ui.Row(c).FillWidth().Shrink(0).Justify(ui.Center).
 			Padding(float32(18), presentation.PageEdge, float32(0), presentation.PageEdge).
@@ -694,18 +750,51 @@ func (s *State) toolsPageView(c *ui.Context) {
 					AlignItems(ui.End).
 					Gap(float32(20)).
 					Children(func() {
-						ui.Column(c).AlignItems(ui.Stretch).Gap(float32(8)).Children(func() {
-							ui.Text(c, "剪贴板历史").
-								FontSize(float32(15)).
-								FontWeight(600).
-								TextColor(presentation.ColorText).
-								SingleLine()
-							ui.Box(c).FillWidth().Height(float32(2)).Radius(float32(1)).Background(presentation.ColorBrand)
-						})
+						for _, tab := range tabs {
+							s.toolsTabButton(c, tab, tab.kind == active)
+						}
 					})
 			})
 		ui.Column(c).FillWidth().Grow(1).Children(func() {
-			s.clipboardUI.PageView(c, s.clipboardDesign())
+			switch active {
+			case toolsTabTranslation:
+				s.translationUI.TranslationHistoryView(c)
+			case toolsTabQR:
+				s.translationUI.QRHistoryView(c)
+			default:
+				s.clipboardUI.PageView(c, s.clipboardDesign())
+			}
 		})
 	})
+}
+
+func (s *State) toolsTabButton(c *ui.Context, tab toolsTabItem, active bool) {
+	c.Key("tools-tab-" + tab.label)
+	btn := ui.ButtonBase(c).Label(tab.label).Cursor(ui.CursorPointer)
+	ink := presentation.ColorTextMuted
+	weight := 500
+	if active {
+		ink = presentation.ColorText
+		weight = 600
+	} else if btn.Hovered() || btn.Focused() {
+		ink = presentation.ColorText
+	}
+	btn.Children(func() {
+		ui.Column(c).AlignItems(ui.Stretch).Gap(float32(8)).Children(func() {
+			ui.Text(c, tab.label).
+				FontSize(float32(15)).
+				FontWeight(weight).
+				TextColor(ink).
+				SingleLine()
+			indicator := ui.Box(c).FillWidth().Height(float32(2)).Radius(float32(1))
+			if active {
+				indicator.Background(presentation.ColorBrand)
+			} else {
+				indicator.Background(ui.Transparent)
+			}
+		})
+	})
+	if btn.Clicked() {
+		s.selectToolsTab(tab.kind)
+	}
 }

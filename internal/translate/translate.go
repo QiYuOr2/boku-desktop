@@ -29,6 +29,7 @@ type Translate struct {
 	saver     StoreSettings
 	clipboard domain.ClipboardDevice
 	selection domain.SelectionDevice
+	history   *HistoryStore
 	now       func() time.Time
 }
 
@@ -47,7 +48,9 @@ type TranslateOptions struct {
 	Selection domain.SelectionDevice
 	// Clipboard 在调用者未自带文本、且平台无法说明选中内容时，读取剪贴板上的内容。
 	Clipboard domain.ClipboardDevice
-	Clock     domain.Clock
+	// History 保存成功的划词与截图翻译记录。nil 时不落盘。
+	History *HistoryStore
+	Clock   domain.Clock
 }
 
 // NewTranslate 返回该服务。
@@ -73,6 +76,7 @@ func NewTranslate(opts TranslateOptions) (*Translate, error) {
 		saver:       opts.Settings,
 		clipboard:   opts.Clipboard,
 		selection:   opts.Selection,
+		history:     opts.History,
 		now:         clock.Now,
 	}
 	return service, nil
@@ -411,7 +415,12 @@ func (t *Translate) TranslateImage(ctx context.Context, image []byte) (Result, e
 	if err := translation.Validate(); err != nil {
 		return Result{}, err
 	}
-	return Result{SourceText: translation.SourceText, TranslatedText: translation.TranslatedText, SourceLang: translation.SourceLang, TargetLang: translation.TargetLang, ProviderID: descriptor.ID, ProviderName: descriptor.DisplayName, Note: translation.Note, At: translation.CreatedAt}, nil
+	result := Result{SourceText: translation.SourceText, TranslatedText: translation.TranslatedText, SourceLang: translation.SourceLang, TargetLang: translation.TargetLang, ProviderID: descriptor.ID, ProviderName: descriptor.DisplayName, Note: translation.Note, At: translation.CreatedAt}
+	if result.At.IsZero() {
+		result.At = t.now()
+	}
+	t.recordHistory(HistoryKindImage, result)
+	return result, nil
 }
 
 // credentialStored 报告翻译器索要的东西是否在凭据存储中。它绝不返回值：
@@ -593,7 +602,56 @@ func (t *Translate) Translate(ctx context.Context, req Request) (Result, error) 
 	if result.At.IsZero() {
 		result.At = t.now()
 	}
+	if !req.Annotate {
+		t.recordHistory(HistoryKindText, result)
+	}
 	return result, nil
+}
+
+// HasHistory 报告当前装配是否启用了翻译历史持久化。
+func (t *Translate) HasHistory() bool {
+	return t != nil && t.history != nil
+}
+
+// History 返回未删除的翻译历史（最新在前）。
+func (t *Translate) History() ([]HistoryEntry, error) {
+	if t == nil || t.history == nil {
+		return nil, nil
+	}
+	return t.history.List()
+}
+
+// DeleteHistory 软删除一条翻译历史。
+func (t *Translate) DeleteHistory(id string) error {
+	if t == nil || t.history == nil {
+		return ErrHistoryMissing
+	}
+	return t.history.Delete(id)
+}
+
+// ClearHistory 软删除全部翻译历史。
+func (t *Translate) ClearHistory() error {
+	if t == nil || t.history == nil {
+		return nil
+	}
+	return t.history.Clear()
+}
+
+// SetHistoryChanged 注册翻译历史变更回调。
+func (t *Translate) SetHistoryChanged(fn func()) {
+	if t == nil || t.history == nil {
+		return
+	}
+	t.history.SetOnChange(fn)
+}
+
+func (t *Translate) recordHistory(kind HistoryKind, result Result) {
+	if t.history == nil {
+		return
+	}
+	if _, err := t.history.Record(kind, result); err != nil {
+		slog.Warn("translation history could not be saved", "event", "translation_history_save_failed", "kind", kind, "error", err)
+	}
 }
 
 // normalizeText 是发送和绘制时所用的文本：用户复制的换行保留，并被统一成一种换行。

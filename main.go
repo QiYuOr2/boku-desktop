@@ -82,6 +82,7 @@ func main() {
 
 	quickWindowLayout := preferences.NewQuickWindowLayout()
 	dashboardLayout := preferences.NewDashboardLayout()
+	qrHistory := translate.NewQRHistoryStore(filepath.Join(userData, translate.QRHistoryFileName), domain.SystemClock{})
 	panels, animeUpdates, bilibiliUpdates, secrets, clipboard, translate, own, appearance, prefs, playtimeRecorder, flashes, diaryService, liveSession, err := services(userData, version, quickWindowLayout, dashboardLayout)
 	if err != nil {
 		log.Fatalf("boku: %v", err)
@@ -111,6 +112,16 @@ func main() {
 			state.Refresh()
 		}
 	})
+	notifyToolsHistory := func() {
+		mygo.RunOnMain(func() {
+			if state != nil {
+				state.ReloadToolsHistory()
+				state.Refresh()
+			}
+		})
+	}
+	translate.SetHistoryChanged(notifyToolsHistory)
+	qrHistory.SetOnChange(notifyToolsHistory)
 	if liveSession != nil {
 		liveSession.SetChanged(func() {
 			if state != nil {
@@ -127,6 +138,7 @@ func main() {
 		Clipboard:        clipboard,
 		Playtime:         playtimeRecorder,
 		Translate:        translate,
+		QRHistory:        qrHistory,
 		Flash:            flashes,
 		Diary:            diaryService,
 		DiaryUnavailable: diaryService == nil,
@@ -470,6 +482,7 @@ func services(userData, version string, extraSections ...settings.Section) (*pan
 			Sequence: device.ChangeCount,
 		}),
 		Clipboard: device,
+		History:   translate.NewHistoryStore(filepath.Join(userData, translate.HistoryFileName), domain.SystemClock{}),
 		Clock:     domain.SystemClock{},
 	})
 	if err != nil {

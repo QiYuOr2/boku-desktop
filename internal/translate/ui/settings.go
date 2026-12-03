@@ -296,7 +296,7 @@ func (s *State) requestSelectionAccess() bool {
 	if granted {
 		s.translateNotice = ""
 	} else {
-		s.translateNotice = "已请求辅助功能权限：请在「系统设置 > 隐私与安全性 > 辅助功能」中打开 Boku 的开关。"
+		s.translateNotice = "已请求辅助功能权限：请在「系统设置 > 隐私与安全性 > 辅助功能」中允许 Boku（更新版本后若已开启，请先移除再重新添加）。"
 	}
 	// 请求可能在调用返回前就已获批（应用本就有权限），或系统弹窗仍未关闭；
 	// 后一种情况由焦点/激活时的刷新兜住。

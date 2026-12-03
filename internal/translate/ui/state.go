@@ -32,6 +32,7 @@ type Notifier interface {
 
 type State struct {
 	translate                                                     *translate.Translate
+	qrHistory                                                     *translate.QRHistoryStore
 	clipboard                                                     *clipboard.Clipboard
 	screenshot                                                    domain.ScreenshotDevice
 	regionCapture                                                 RegionCapture
@@ -59,10 +60,29 @@ type State struct {
 	connectionsBusy                                               func() bool
 	// MyGo 只能一次释放全部绑定；重绑时须恢复其它功能的快捷键。
 	extraRebind func(register func(string, func()) error, text, screenshot string)
+
+	// 历史视图状态（主线程）：翻译历史与二维码识别记录共用相同的搜索、删除确认与复制反馈模式。
+	historyEntries    []translate.HistoryEntry
+	historyErr        error
+	historyLoaded     bool
+	historyQuery      string
+	historyConfirmDel string
+	historyConfirmClr bool
+	historyCopiedKey  string
+	historyCopiedAt   time.Time
+	qrEntries         []translate.QREntry
+	qrErr             error
+	qrLoaded          bool
+	qrQuery           string
+	qrConfirmDel      string
+	qrConfirmClr      bool
+	qrCopiedID        string
+	qrCopiedAt        time.Time
 }
 
 type Config struct {
 	Service                                                       *translate.Translate
+	QRHistory                                                     *translate.QRHistoryStore
 	Clipboard                                                     *clipboard.Clipboard
 	Screenshot                                                    domain.ScreenshotDevice
 	RegionCapture                                                 RegionCapture
@@ -75,7 +95,7 @@ type Config struct {
 }
 
 func New(config Config) *State {
-	s := &State{translate: config.Service, clipboard: config.Clipboard, screenshot: config.Screenshot, regionCapture: config.RegionCapture, shortcuts: config.Shortcuts, host: config.Host, dark: config.Dark, notifier: config.Notifier, connectionsBusy: config.ConnectionsBusy, copyMark: config.CopyMark, pinMark: config.PinMark, closeMark: config.CloseMark, screenshotMark: config.ScreenshotMark, translationMark: config.TranslationMark, qrDecode: kit.DecodeQRCodePNG, selectionGranted: true}
+	s := &State{translate: config.Service, qrHistory: config.QRHistory, clipboard: config.Clipboard, screenshot: config.Screenshot, regionCapture: config.RegionCapture, shortcuts: config.Shortcuts, host: config.Host, dark: config.Dark, notifier: config.Notifier, connectionsBusy: config.ConnectionsBusy, copyMark: config.CopyMark, pinMark: config.PinMark, closeMark: config.CloseMark, screenshotMark: config.ScreenshotMark, translationMark: config.TranslationMark, qrDecode: kit.DecodeQRCodePNG, selectionGranted: true}
 	if s.dark == nil {
 		s.dark = func() bool { return false }
 	}

@@ -47,14 +47,17 @@ type Device struct {
 // SelectedText 询问 macOS 用户当前应用里选中了什么。
 //
 // 与 Windows 一样会重试几次：浏览器首次被询问时才开启辅助功能树，第一次可能返回空，
-// 而选中内容就在屏幕上。挂起的调用在读取时限后被放弃；复制方案是更旧的答案，始终可用。
+// 而选中内容就在屏幕上。未获辅助功能权限时直接跳过无意义的 AX 重试，避免白等几百毫秒；
+// 挂起的调用在读取时限后被放弃，必要时再走复制兜底。
 func (d Device) SelectedText(ctx context.Context) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	deadline := time.Now().Add(DefaultTimeout)
-	if text := readUntilAnswered(ctx, readAXWithin, DefaultAttempts, DefaultRetryGap, deadline); text != "" {
-		return text, nil
+	if d.SelectionAccessGranted() {
+		deadline := time.Now().Add(DefaultTimeout)
+		if text := readUntilAnswered(ctx, readAXWithin, DefaultAttempts, DefaultRetryGap, deadline); text != "" {
+			return text, nil
+		}
 	}
 	if d.clipboard != nil && d.sequence != nil && canPostEvents() && !secureInput() {
 		if text := readWithACopy(ctx, d.clipboard, d.beforeCopy, d.sequence, pressCopy); text != "" {
@@ -83,6 +86,9 @@ func readAXWithin(ctx context.Context, within time.Duration) string {
 
 // readSelectionAX 读取焦点元素的选中文本，或返回空。无权限、元素不发布文本、空选中和
 // 调用失败在这里都是同一个答案。
+//
+// 读取顺序：AXSelectedText → AXSelectedTextRange + AXStringForRange；都没读到时给前台
+// 应用设一次 AXManualAccessibility=true，让 Chromium / Electron 在下一轮重试前建树。
 func readSelectionAX() string {
 	if !loadAX() || !axIsProcessTrusted() {
 		return ""
@@ -94,17 +100,58 @@ func readSelectionAX() string {
 	defer cfRelease(system)
 
 	focused := axCopyAttribute(system, axFocusedElement)
-	if focused == 0 {
-		return ""
+	if focused != 0 {
+		defer cfRelease(focused)
+		if text := readAXSelectedText(focused); text != "" {
+			return text
+		}
+		if text := readAXSelectedTextByRange(focused); text != "" {
+			return text
+		}
 	}
-	defer cfRelease(focused)
+	enableManualAccessibility(system)
+	return ""
+}
 
-	selected := axCopyAttribute(focused, axSelectedText)
+func readAXSelectedText(element uintptr) string {
+	selected := axCopyAttribute(element, axSelectedText)
 	if selected == 0 {
 		return ""
 	}
 	defer cfRelease(selected)
 	return strings.TrimSpace(cfString(selected))
+}
+
+func readAXSelectedTextByRange(element uintptr) string {
+	if axCopyParameterizedAttributeValue == nil || axSelectedTextRange == 0 || axStringForRange == 0 {
+		return ""
+	}
+	textRange := axCopyAttribute(element, axSelectedTextRange)
+	if textRange == 0 {
+		return ""
+	}
+	defer cfRelease(textRange)
+
+	selected := axCopyParameterizedAttribute(element, axStringForRange, textRange)
+	if selected == 0 {
+		return ""
+	}
+	defer cfRelease(selected)
+	return strings.TrimSpace(cfString(selected))
+}
+
+// enableManualAccessibility 通知 Chromium / Electron 按需建立辅助功能树；
+// 原生应用不认识该属性，会无副作用地忽略它。
+func enableManualAccessibility(system uintptr) {
+	if axSetAttributeValue == nil || axFocusedApplication == 0 || axManualAccessibility == 0 || cfBooleanTrue == 0 {
+		return
+	}
+	app := axCopyAttribute(system, axFocusedApplication)
+	if app == 0 {
+		return
+	}
+	defer cfRelease(app)
+	axSetAttributeValue(app, axManualAccessibility, cfBooleanTrue)
 }
 
 // --- 辅助功能与 Core Foundation，以直接调用方式使用 --------------------
@@ -125,11 +172,17 @@ var (
 	cfStringGetCString                func(str uintptr, buffer *byte, size int64, encoding uint32) uint8
 	axCreateSystemWide                func() uintptr
 	axCopyAttributeValue              func(element uintptr, attribute uintptr, value *uintptr) int32
+	axCopyParameterizedAttributeValue func(element uintptr, attribute uintptr, parameter uintptr, value *uintptr) int32
+	axSetAttributeValue               func(element uintptr, attribute uintptr, value uintptr) int32
 	axIsProcessTrustedFunc            func() uint8
 	axIsProcessTrustedWithOptionsFunc func(options uintptr) uint8
 
-	axFocusedElement uintptr
-	axSelectedText   uintptr
+	axFocusedApplication  uintptr
+	axFocusedElement      uintptr
+	axSelectedText        uintptr
+	axSelectedTextRange   uintptr
+	axStringForRange      uintptr
+	axManualAccessibility uintptr
 
 	axTrustedCheckOptionPrompt uintptr
 	cfBooleanTrue              uintptr
@@ -163,6 +216,8 @@ func loadAX() bool {
 		purego.RegisterLibFunc(&cfStringGetCString, coreFoundation, "CFStringGetCString")
 		purego.RegisterLibFunc(&axCreateSystemWide, applicationServices, "AXUIElementCreateSystemWide")
 		purego.RegisterLibFunc(&axCopyAttributeValue, applicationServices, "AXUIElementCopyAttributeValue")
+		purego.RegisterLibFunc(&axCopyParameterizedAttributeValue, applicationServices, "AXUIElementCopyParameterizedAttributeValue")
+		purego.RegisterLibFunc(&axSetAttributeValue, applicationServices, "AXUIElementSetAttributeValue")
 		purego.RegisterLibFunc(&axIsProcessTrustedFunc, applicationServices, "AXIsProcessTrusted")
 		purego.RegisterLibFunc(&axIsProcessTrustedWithOptionsFunc, applicationServices, "AXIsProcessTrustedWithOptions")
 
@@ -171,8 +226,12 @@ func loadAX() bool {
 		cfDictionaryKeyCallBacks = dataAddress(coreFoundation, "kCFTypeDictionaryKeyCallBacks")
 		cfDictionaryValueCallBacks = dataAddress(coreFoundation, "kCFTypeDictionaryValueCallBacks")
 
+		axFocusedApplication = newCFString("AXFocusedApplication")
 		axFocusedElement = newCFString("AXFocusedUIElement")
 		axSelectedText = newCFString("AXSelectedText")
+		axSelectedTextRange = newCFString("AXSelectedTextRange")
+		axStringForRange = newCFString("AXStringForRange")
+		axManualAccessibility = newCFString("AXManualAccessibility")
 		axOK = axFocusedElement != 0 && axSelectedText != 0
 	})
 	return axOK
@@ -247,6 +306,14 @@ func axCopyAttribute(element, attribute uintptr) uintptr {
 	return value
 }
 
+func axCopyParameterizedAttribute(element, attribute, parameter uintptr) uintptr {
+	var value uintptr
+	if axCopyParameterizedAttributeValue(element, attribute, parameter, &value) != 0 {
+		return 0
+	}
+	return value
+}
+
 // newCFString 构造 Core Foundation 字符串，带 C 构造器读取的 NUL 结尾。上面两个属性名
 // 在整个进程生命期内保留，因为它们永不变。
 func newCFString(value string) uintptr {
@@ -287,25 +354,39 @@ func cfString(value uintptr) string {
 
 // 合成 Command+C 的虚拟键码与标志，来自 Carbon 的 Events.h 和 CoreGraphics 的 CGEventTypes.h。
 const (
-	keyCodeCommand = 0x37
-	keyCodeShift   = 0x38
-	keyCodeOption  = 0x3A
-	keyCodeControl = 0x3B
-	keyCodeC       = 0x08
+	keyCodeRightCommand = 0x36
+	keyCodeCommand      = 0x37
+	keyCodeShift        = 0x38
+	keyCodeOption       = 0x3A
+	keyCodeControl      = 0x3B
+	keyCodeRightShift   = 0x3C
+	keyCodeRightOption  = 0x3D
+	keyCodeRightControl = 0x3E
+	keyCodeC            = 0x08
 
 	kCGEventFlagMaskCommand                 = 1 << 20
-	kCGHIDEventTap                          = 0
+	kCGSessionEventTap                      = 1
+	kCGEventSourceStatePrivate              = -1
 	kCGEventSourceStateCombinedSessionState = 0
 )
+
+var modifierKeyCodes = []uint16{
+	keyCodeShift, keyCodeRightShift,
+	keyCodeControl, keyCodeRightControl,
+	keyCodeOption, keyCodeRightOption,
+	keyCodeCommand, keyCodeRightCommand,
+}
 
 var (
 	cgOnce sync.Once
 	cgOK   bool
 
+	cgEventSourceCreate        func(state int32) uintptr
 	cgEventCreateKeyboardEvent func(source uintptr, key uint16, down uint8) uintptr
+	cgEventGetFlags            func(event uintptr) uint64
 	cgEventSetFlags            func(event uintptr, flags uint64)
 	cgEventPost                func(tap uint32, event uintptr)
-	cgEventSourceKeyState      func(state uint32, key uint16) uint8
+	cgEventSourceKeyState      func(state int32, key uint16) uint8
 	cgPreflightPostEventAccess func() uint8
 )
 
@@ -326,7 +407,9 @@ func loadCoreGraphics() bool {
 			return
 		}
 		purego.RegisterLibFunc(&cfRelease, coreFoundation, "CFRelease")
+		purego.RegisterLibFunc(&cgEventSourceCreate, coreGraphics, "CGEventSourceCreate")
 		purego.RegisterLibFunc(&cgEventCreateKeyboardEvent, coreGraphics, "CGEventCreateKeyboardEvent")
+		purego.RegisterLibFunc(&cgEventGetFlags, coreGraphics, "CGEventGetFlags")
 		purego.RegisterLibFunc(&cgEventSetFlags, coreGraphics, "CGEventSetFlags")
 		purego.RegisterLibFunc(&cgEventPost, coreGraphics, "CGEventPost")
 		purego.RegisterLibFunc(&cgEventSourceKeyState, coreGraphics, "CGEventSourceKeyState")
@@ -383,42 +466,60 @@ func init() {
 	secureEventInputEnabled = dlsymFunc[func() uint8](carbon, "IsSecureEventInputEnabled")
 }
 
-// pressCopy 按 Command+C，先松开用户仍按着的修饰键：触发本功能的快捷键就是其中之一，
+// pressCopy 按 Command+C，先松开用户仍按着的左右修饰键：触发本功能的快捷键就是其中之一，
 // 在 Command 和 Shift 按下时做的复制，应用可能当成别的东西。
+//
+// 使用独立事件源（kCGEventSourceStatePrivate）并在每个事件上显式写入 flags，避免
+// CGEventCreateKeyboardEvent(0, …) 继承当前物理按住的修饰键。
 func pressCopy() {
 	if !loadCoreGraphics() {
 		return
 	}
-	releaseHeldModifiers()
-	postKey(keyCodeCommand, true, kCGEventFlagMaskCommand)
-	postKey(keyCodeC, true, kCGEventFlagMaskCommand)
-	postKey(keyCodeC, false, kCGEventFlagMaskCommand)
-	postKey(keyCodeCommand, false, 0)
+	source := cgEventSourceCreate(kCGEventSourceStatePrivate)
+	if source != 0 {
+		defer cfRelease(source)
+	}
+	releaseHeldModifiers(source)
+	postKey(source, keyCodeCommand, true, kCGEventFlagMaskCommand)
+	postKey(source, keyCodeC, true, kCGEventFlagMaskCommand)
+	postKey(source, keyCodeC, false, kCGEventFlagMaskCommand)
+	postKey(source, keyCodeCommand, false, 0)
 }
 
-// releaseHeldModifiers 对每个仍按下的修饰键发送 key-up。
-func releaseHeldModifiers() {
-	for _, key := range []uint16{keyCodeShift, keyCodeControl, keyCodeOption, keyCodeCommand} {
+// releaseHeldModifiers 对每个仍按下的左右修饰键发送 key-up。
+func releaseHeldModifiers(source uintptr) {
+	released := false
+	for _, key := range modifierKeyCodes {
 		if cgEventSourceKeyState(kCGEventSourceStateCombinedSessionState, key) != 0 {
-			postKey(key, false, 0)
+			postKey(source, key, false, 0)
+			released = true
 		}
 	}
-	time.Sleep(10 * time.Millisecond)
+	if released {
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
-// postKey 发送一个键盘事件。事件以 autorelease 等价（+1）创建，发送后释放。
-func postKey(key uint16, down bool, flags uint64) {
+func newKeyboardEvent(source uintptr, key uint16, down bool, flags uint64) uintptr {
 	value := uint8(0)
 	if down {
 		value = 1
 	}
-	event := cgEventCreateKeyboardEvent(0, key, value)
+	event := cgEventCreateKeyboardEvent(source, key, value)
+	if event == 0 {
+		return 0
+	}
+	// 即使 flags 为 0 也必须显式设置，清除 CoreGraphics 可能带入的当前修饰键标志。
+	cgEventSetFlags(event, flags)
+	return event
+}
+
+// postKey 发送一个键盘事件。事件以 +1 引用创建，发送后释放。
+func postKey(source uintptr, key uint16, down bool, flags uint64) {
+	event := newKeyboardEvent(source, key, down, flags)
 	if event == 0 {
 		return
 	}
-	if flags != 0 {
-		cgEventSetFlags(event, flags)
-	}
-	cgEventPost(kCGHIDEventTap, event)
+	cgEventPost(kCGSessionEventTap, event)
 	cfRelease(event)
 }

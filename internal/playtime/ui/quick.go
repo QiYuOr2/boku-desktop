@@ -59,7 +59,7 @@ func (p *Panel) Draw(c *ui.Context, recorder *playtime.Recorder) {
 
 // DrawFull 绘制无外框的完整游戏时长统计（兼容默认宽卡片模式）。
 func (p *Panel) DrawFull(c *ui.Context, recorder *playtime.Recorder) {
-	p.DrawDashboard(c, recorder, 0)
+	p.DrawDashboard(c, recorder, 0, 0)
 }
 
 func (p *Panel) drawCompactContent(c *ui.Context, recorder *playtime.Recorder) {

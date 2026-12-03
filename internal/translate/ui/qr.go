@@ -33,6 +33,7 @@ func (s *State) startQRRecognition() {
 		}
 	}
 	capture := s.screenshot
+	qrHistory := s.qrHistory
 	decode := s.qrDecode
 	if decode == nil {
 		decode = kit.DecodeQRCodePNG
@@ -62,6 +63,11 @@ func (s *State) startQRRecognition() {
 		// 预览只给人看；无法生成预览不能连累文本，因此忽略其错误而非当作读取失败。
 		preview, _ := ui.DecodeBitmap(image)
 		text, decodeErr := decode(image)
+		if decodeErr == nil && strings.TrimSpace(text) != "" && qrHistory != nil {
+			if _, saveErr := qrHistory.Record(text); saveErr != nil {
+				slog.Warn("QR history could not be saved", "event", "qr_history_save_failed", "error", saveErr)
+			}
+		}
 		s.onMain(func() {
 			// 选区耗时较久，卡片锚定在指针当前位置，与截图翻译一致。
 			anchor := s.cursorPoint()

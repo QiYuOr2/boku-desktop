@@ -15,6 +15,7 @@ import (
 	"boku/internal/preferences"
 	"boku/internal/presentation"
 	"boku/internal/settings"
+	"boku/internal/translate"
 )
 
 func newMinimalMainWindowState(t *testing.T, withDiary bool) (*State, *diary.Service) {
@@ -154,5 +155,59 @@ func TestDashboardLayoutIndependentFromQuickWindowLayout(t *testing.T) {
 	st.resetDashboardLayout()
 	if !st.dashboardLayout.Visible(preferences.DashboardBlockDeepSeek) {
 		t.Fatal("resetDashboardLayout should restore deepseek visibility")
+	}
+}
+
+func TestToolsPageTabsAndSelection(t *testing.T) {
+	dir := t.TempDir()
+	store := newTestStore(t)
+	secrets, err := credential.NewSecrets(store)
+	if err != nil {
+		t.Fatalf("NewSecrets: %v", err)
+	}
+	reg := panel.NewRegistry()
+	if err := reg.Register(deepseek.New(httpc.New(httpc.Options{})), deepseek.NewAdapter()); err != nil {
+		t.Fatalf("register deepseek: %v", err)
+	}
+	panels, err := panel.NewPanels(reg, store, panel.NewSection(), nil,
+		[]panel.PanelDef{{Panel: deepseek.Panel(), Metrics: deepseek.Metrics()}})
+	if err != nil {
+		t.Fatalf("NewPanels: %v", err)
+	}
+	trSvc, err := translate.NewTranslate(translate.TranslateOptions{
+		Translators: translate.NewRegistry(),
+		Secrets:     store,
+		History:     translate.NewHistoryStore(filepath.Join(dir, translate.HistoryFileName), nil),
+	})
+	if err != nil {
+		t.Fatalf("NewTranslate: %v", err)
+	}
+	qrStore := translate.NewQRHistoryStore(filepath.Join(dir, translate.QRHistoryFileName), nil)
+
+	st, err := New(mygo.App, Deps{
+		Panels:    panels,
+		Secrets:   secrets,
+		Translate: trSvc,
+		QRHistory: qrStore,
+		Version:   "test",
+		Quit:      func() {},
+	})
+	if err != nil {
+		t.Fatalf("New state: %v", err)
+	}
+
+	if !st.pageAvailable(presentation.PageTools) {
+		t.Fatal("tools page should be available when translation or QR history exists")
+	}
+	tabs := st.availableToolsTabs()
+	if len(tabs) != 2 || tabs[0].kind != toolsTabTranslation || tabs[1].kind != toolsTabQR {
+		t.Fatalf("availableToolsTabs = %+v, want [translation, qr]", tabs)
+	}
+	if got := st.activeToolsTab(tabs); got != toolsTabTranslation {
+		t.Fatalf("default activeToolsTab = %v, want translation", got)
+	}
+	st.selectToolsTab(toolsTabQR)
+	if got := st.activeToolsTab(tabs); got != toolsTabQR {
+		t.Fatalf("selected activeToolsTab = %v, want qr", got)
 	}
 }

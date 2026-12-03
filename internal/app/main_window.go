@@ -38,10 +38,24 @@ func (s *State) pageAvailable(page presentation.PageTarget) bool {
 	case presentation.PageFlash:
 		return s.flashUI != nil
 	case presentation.PageTools:
-		return s.clipboard != nil
+		return s.hasToolsPage()
 	default:
 		return false
 	}
+}
+
+func (s *State) hasToolsPage() bool {
+	return s.clipboard != nil ||
+		(s.translationUI != nil && (s.translationUI.HasTranslationHistory() || s.translationUI.HasQRHistory()))
+}
+
+// ReloadToolsHistory 刷新翻译历史与二维码记录的视图缓存。
+func (s *State) ReloadToolsHistory() {
+	if s.translationUI == nil {
+		return
+	}
+	s.translationUI.ReloadTranslationHistory()
+	s.translationUI.ReloadQRHistory()
 }
 
 // openMainPage 懒创建或前置统一主窗口，并切换到指定一级页面（同时关闭悬浮窗避免遮挡）。
@@ -132,6 +146,7 @@ func (s *State) onEnterMainPage(page presentation.PageTarget) {
 		if s.clipboard != nil && !s.clipboard.PolledRecently() {
 			s.clipboard.Open(context.Background())
 		}
+		s.ReloadToolsHistory()
 	case presentation.PageSettings:
 		s.RefreshSelectionAccess()
 		s.RefreshAutostart()
@@ -155,6 +170,10 @@ func (s *State) onLeaveMainPage(page presentation.PageTarget) {
 		if s.flashUI != nil {
 			s.flashUI.OnLeave()
 		}
+	case presentation.PageTools:
+		if s.translationUI != nil {
+			s.translationUI.OnLeaveTools()
+		}
 	case presentation.PageSettings:
 		s.settingsAiming = false
 		s.settingsWaitLayout = false
@@ -176,6 +195,8 @@ func (s *State) onMainWindowFocus() {
 		}
 	case presentation.PageDashboard:
 		s.refreshAsync(false)
+	case presentation.PageTools:
+		s.ReloadToolsHistory()
 	}
 }
 
@@ -263,7 +284,7 @@ func (s *State) mainRailItems() (primary []presentation.RailItem, bottom []prese
 			Mark:   s.flashMark,
 		})
 	}
-	if s.clipboard != nil {
+	if s.hasToolsPage() {
 		primary = append(primary, presentation.RailItem{
 			Target: presentation.PageTools,
 			Label:  "工具",
