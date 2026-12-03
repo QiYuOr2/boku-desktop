@@ -12,42 +12,150 @@ import (
 
 const (
 	dashWideThreshold float32 = 540
-	dashWeekBarMax    float32 = 108
-	dashWeekPlotH     float32 = 128
-	dashWeekBarW      float32 = 28
-	dashMonthCell     float32 = 26
-	dashMonthGap      float32 = 4
+	dashDefaultWidth  float32 = 928
+	dashDefaultHeight float32 = 292
 )
 
+type dashboardMetrics struct {
+	narrow         bool
+	contentH       float32
+	bodyH          float32
+	colGap         float32
+	weekBarW       float32
+	weekPlotH      float32
+	weekBarMax     float32
+	weekLabels     []string
+	monthCell      float32
+	monthGap       float32
+	rankLimit      int
+	rankCoverW     float32
+	rankCoverH     float32
+	rankRowGap     float32
+	dayChipsPerRow int
+}
+
+func computeDashboardMetrics(cardWidth, cardHeight float32) dashboardMetrics {
+	if cardWidth <= 0 {
+		cardWidth = dashDefaultWidth
+	}
+	if cardHeight <= 0 {
+		cardHeight = dashDefaultHeight
+	}
+	narrow := cardWidth < dashWideThreshold
+	// 卡片外层有 2px 边框与 14+18=32px 垂直内边距；正文再扣除 24px 标题行与 14px 间距。
+	contentH := cardHeight - 34
+	if contentH < 200 {
+		contentH = 200
+	}
+	bodyH := contentH - 38
+	if bodyH < 160 {
+		bodyH = 160
+	}
+
+	weekPlotH := bodyH - 76
+	if weekPlotH < 112 {
+		weekPlotH = 112
+	}
+	if weekPlotH > 210 {
+		weekPlotH = 210
+	}
+	weekBarMax := weekPlotH - 20
+
+	const monthGap = float32(4)
+	monthCell := float32(int((bodyH - 40 - 5*monthGap) / 6))
+	if monthCell < 22 {
+		monthCell = 22
+	}
+	if monthCell > 32 {
+		monthCell = 32
+	}
+
+	m := dashboardMetrics{
+		narrow:         narrow,
+		contentH:       contentH,
+		bodyH:          bodyH,
+		colGap:         20,
+		weekBarW:       28,
+		weekPlotH:      weekPlotH,
+		weekBarMax:     weekBarMax,
+		weekLabels:     []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"},
+		monthCell:      monthCell,
+		monthGap:       monthGap,
+		rankCoverW:     24,
+		rankCoverH:     36,
+		rankRowGap:     7,
+		dayChipsPerRow: 4,
+	}
+	if narrow {
+		m.colGap = 14
+		m.weekBarW = 18
+		m.weekLabels = []string{"日", "一", "二", "三", "四", "五", "六"}
+		m.rankCoverW = 22
+		m.rankCoverH = 33
+		m.rankRowGap = 7
+		m.dayChipsPerRow = 2
+		// 窄卡（如 3×4 约 458pt）左栏限制在一半宽度内，保证右栏排行有足够宽度显示游戏名与时长。
+		maxLeftW := (cardWidth - 34 - m.colGap*2 - 1) * 0.50
+		if maxLeftW > 140 {
+			byW := float32(int((maxLeftW - 6*monthGap) / 7))
+			if byW < m.monthCell {
+				m.monthCell = byW
+			}
+		}
+		if m.monthCell < 22 {
+			m.monthCell = 22
+		}
+	}
+
+	stride := m.rankCoverH + m.rankRowGap
+	availRankH := bodyH - 52
+	if availRankH < stride {
+		m.rankLimit = 3
+	} else {
+		m.rankLimit = int((availRankH + m.rankRowGap) / stride)
+		if m.rankLimit < 3 {
+			m.rankLimit = 3
+		}
+		if m.rankLimit > 6 {
+			m.rankLimit = 6
+		}
+	}
+	return m
+}
+
 // DrawDashboard 在主窗口 Bento 卡片中绘制游戏时长：
-// 宽卡（≥ 540pt，如 6×4 / 6×5 / 4×4）使用左右双栏与大尺寸图表；窄卡回退到紧凑竖排。
-func (p *Panel) DrawDashboard(c *ui.Context, recorder *playtime.Recorder, cardWidth float32) {
+// 同时根据卡片实际宽高（3×4 / 4×4 / 6×4 / 6×5）自适应柱高、热力格尺寸、排行条数与列宽，
+// 避免在任意 Bento 尺寸下出现底部大块留白。
+func (p *Panel) DrawDashboard(c *ui.Context, recorder *playtime.Recorder, cardWidth, cardHeight float32) {
 	if p == nil || recorder == nil || !recorder.Available() {
 		return
 	}
-	if cardWidth > 0 && cardWidth < dashWideThreshold {
-		p.drawCompactContent(c, recorder)
-		return
-	}
-	now := time.Now()
-	sessions := recorder.Sessions()
-	ui.Column(c).FillWidth().Gap(float32(14)).Children(func() {
-		p.dashboardHeader(c, sessions, now)
+	p.drawDashboardSessions(c, recorder.Sessions(), time.Now(), cardWidth, cardHeight)
+}
+
+func (p *Panel) drawDashboardSessions(c *ui.Context, sessions []playtime.Session, now time.Time, cardWidth, cardHeight float32) {
+	m := computeDashboardMetrics(cardWidth, cardHeight)
+	ui.Column(c).FillWidth().MinHeight(m.contentH).Gap(float32(14)).Children(func() {
+		p.dashboardHeader(c, sessions, now, m)
 		switch p.span {
 		case 1:
-			p.dashboardWeek(c, sessions, now)
+			p.dashboardWeek(c, sessions, now, m)
 		case 2:
-			p.dashboardMonth(c, sessions, now)
+			p.dashboardMonth(c, sessions, now, m)
 		default:
-			p.dashboardDay(c, sessions, now)
+			p.dashboardDay(c, sessions, now, m)
 		}
 	})
 }
 
-func (p *Panel) dashboardHeader(c *ui.Context, sessions []playtime.Session, now time.Time) {
+func (p *Panel) dashboardHeader(c *ui.Context, sessions []playtime.Session, now time.Time, m dashboardMetrics) {
 	loc := now.Location()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(10)).Children(func() {
+	gap := float32(10)
+	if m.narrow {
+		gap = 6
+	}
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(gap).Children(func() {
 		ui.Row(c).Gap(float32(8)).AlignItems(ui.Center).Children(func() {
 			p.titleBadge(c)
 			ui.Text(c, "游戏时长").FontSize(presentation.SizeQuickName).FontWeight(600).TextColor(presentation.PanelInk).SingleLine()
@@ -64,10 +172,7 @@ func (p *Panel) dashboardHeader(c *ui.Context, sessions []playtime.Session, now 
 			shown := p.ShownWeek(now)
 			current := weekStart(now, loc)
 			end := shown.AddDate(0, 0, 6)
-			label := shown.Format("1月2日") + " – " + end.Format("1月2日")
-			if shown.Year() != end.Year() {
-				label = shown.Format("2006年1月2日") + " – " + end.Format("2006年1月2日")
-			}
+			label := formatDashboardWeekRange(shown, end, m.narrow)
 			periodTitle(c, label, shown.Before(current), func() { p.ShiftWeek(now, -1) }, func() { p.ShiftWeek(now, 1) })
 		case 2:
 			shown := p.ShownMonth(now)
@@ -76,6 +181,19 @@ func (p *Panel) dashboardHeader(c *ui.Context, sessions []playtime.Session, now 
 		}
 		spanSwitch(c, &p.span)
 	})
+}
+
+func formatDashboardWeekRange(start, end time.Time, narrow bool) string {
+	if narrow {
+		if start.Year() != end.Year() {
+			return start.Format("06/1/2") + "–" + end.Format("06/1/2")
+		}
+		return start.Format("1/2") + "–" + end.Format("1/2")
+	}
+	if start.Year() != end.Year() {
+		return start.Format("2006年1月2日") + " – " + end.Format("2006年1月2日")
+	}
+	return start.Format("1月2日") + " – " + end.Format("1月2日")
 }
 
 func (p *Panel) resolvedDay(sessions []playtime.Session, now time.Time) time.Time {
@@ -93,7 +211,7 @@ func (p *Panel) resolvedDay(sessions []playtime.Session, now time.Time) time.Tim
 	return today
 }
 
-func (p *Panel) dashboardDay(c *ui.Context, sessions []playtime.Session, now time.Time) {
+func (p *Panel) dashboardDay(c *ui.Context, sessions []playtime.Session, now time.Time, m dashboardMetrics) {
 	loc := now.Location()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	day := today
@@ -104,7 +222,7 @@ func (p *Panel) dashboardDay(c *ui.Context, sessions []playtime.Session, now tim
 	if p.SelectedDay().IsZero() && len(games) == 0 {
 		latest, ok := playtime.LatestPlayedDay(sessions, now)
 		if !ok {
-			dashFigure(c, "今天", 0, "")
+			dashFigure(c, "今天", 0, "", m.narrow)
 			quiet(c, "今天还没有记录。")
 			return
 		}
@@ -121,18 +239,22 @@ func (p *Panel) dashboardDay(c *ui.Context, sessions []playtime.Session, now tim
 	if len(games) > 0 {
 		meta = fmt.Sprintf("%d 款游戏 · %d 段游玩", len(games), runCount)
 	}
-	dashFigure(c, playtime.DayHeading(day, now), total, meta)
+	dashFigure(c, playtime.DayHeading(day, now), total, meta, m.narrow)
 	if len(games) == 0 {
 		quiet(c, "这一天没有记录。")
 		return
 	}
 	dayRibbonWithHeight(c, games, day, float32(8))
+	coverW, coverH := float32(36), float32(54)
+	if m.narrow {
+		coverW, coverH = 32, 48
+	}
 	ui.Column(c).FillWidth().Gap(float32(10)).Children(func() {
 		for index, game := range games {
 			name := p.gameName(game)
 			ink := gameInk(index)
-			ui.Row(c).FillWidth().Gap(float32(12)).AlignItems(ui.Start).Children(func() {
-				p.cover(c, game.AppID, float32(36), float32(54))
+			ui.Row(c).FillWidth().Gap(float32(10)).AlignItems(ui.Start).Children(func() {
+				p.cover(c, game.AppID, coverW, coverH)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(float32(6)).Children(func() {
 					ui.Row(c).FillWidth().Gap(float32(6)).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Size(dayChip, dayChip).Radius(float32(3)).Shrink(0).Background(ink)
@@ -142,11 +264,11 @@ func (p *Panel) dashboardDay(c *ui.Context, sessions []playtime.Session, now tim
 							pct := (game.Seconds*100 + total/2) / total
 							durationText = fmt.Sprintf("%s · %d%%", durationText, pct)
 						}
-						ui.Text(c, durationText).FontSize(float32(13)).FontWeight(500).TextColor(presentation.PanelFaint).SingleLine().Shrink(0)
+						ui.Text(c, durationText).FontSize(float32(12.5)).FontWeight(500).TextColor(presentation.PanelFaint).SingleLine().Shrink(0)
 					})
 					ui.Column(c).FillWidth().Padding(0, 0, 0, dayChip+6).Gap(float32(4)).Children(func() {
-						for i := 0; i < len(game.Runs); i += 4 {
-							end := min(i+4, len(game.Runs))
+						for i := 0; i < len(game.Runs); i += m.dayChipsPerRow {
+							end := min(i+m.dayChipsPerRow, len(game.Runs))
 							ui.Row(c).FillWidth().Gap(float32(6)).Children(func() {
 								for _, run := range game.Runs[i:end] {
 									dashSessionChip(c, run, ink)
@@ -160,7 +282,7 @@ func (p *Panel) dashboardDay(c *ui.Context, sessions []playtime.Session, now tim
 	})
 }
 
-func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now time.Time) {
+func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now time.Time, m dashboardMetrics) {
 	shown := p.ShownWeek(now)
 	days := playtime.WeekContaining(sessions, shown, now)
 	var total, tallest int64
@@ -179,18 +301,30 @@ func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now ti
 		games = playtime.GamesDuring(sessions, days[0].Day, days[0].Day.AddDate(0, 0, 7), now)
 	}
 
-	ui.Row(c).FillWidth().Gap(float32(20)).AlignItems(ui.Stretch).Children(func() {
-		// 左栏：周总计与 7 天宽柱状图（点击有记录的日子可下钻到日视图）。
-		ui.Column(c).Grow(3).MinWidth(0).Gap(float32(14)).Children(func() {
+	leftGrow, rightGrow := float32(3), float32(2)
+	if m.narrow {
+		leftGrow, rightGrow = 5, 4
+	}
+	ui.Row(c).FillWidth().Grow(1).Gap(m.colGap).AlignItems(ui.Stretch).Children(func() {
+		// 左栏：周总计与 7 天柱状图（撑满卡片高度，点击有记录的日子可下钻到日视图）。
+		ui.Column(c).Grow(leftGrow).MinWidth(0).Gap(float32(10)).Children(func() {
 			meta := ""
 			if activeDays > 0 {
-				meta = fmt.Sprintf("活跃 %d 天 · 日均 %s", activeDays, playtime.FormatSeconds(total/int64(activeDays)))
+				if m.narrow {
+					meta = fmt.Sprintf("活跃 %d 天", activeDays)
+				} else {
+					meta = fmt.Sprintf("活跃 %d 天 · 日均 %s", activeDays, playtime.FormatSeconds(total/int64(activeDays)))
+				}
 			}
-			dashFigure(c, "本周合计", total, meta)
+			dashFigure(c, "本周合计", total, meta, m.narrow)
+			ui.Spacer(c)
 
-			labels := []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 			today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-			ui.Row(c).FillWidth().Gap(float32(6)).AlignItems(ui.End).Children(func() {
+			barGap := float32(6)
+			if m.narrow {
+				barGap = 2
+			}
+			ui.Row(c).FillWidth().Gap(barGap).AlignItems(ui.End).Children(func() {
 				for i, day := range days {
 					d := day
 					c.Key(fmt.Sprintf("dash-week-%d", i))
@@ -198,7 +332,7 @@ func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now ti
 					height := float32(3)
 					if d.Seconds > 0 {
 						fill = presentation.PlayHeat2
-						height = dashBarHeight(d.Seconds, tallest)
+						height = dashBarHeight(d.Seconds, tallest, m.weekBarMax)
 						if d.Day.Equal(today) {
 							fill = presentation.ColorBrand
 						}
@@ -210,9 +344,9 @@ func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now ti
 						weight = 600
 					}
 					col := ui.ButtonBase(c).
-						Label(labels[i]).
+						Label(m.weekLabels[i]).
 						Grow(1).
-						Padding(float32(6), float32(2)).
+						Padding(float32(4), float32(1)).
 						Radius(float32(8))
 					if d.Seconds > 0 && !d.Day.After(today) {
 						col = col.Cursor(ui.CursorPointer)
@@ -225,13 +359,13 @@ func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now ti
 					}
 					col.Children(func() {
 						ui.Column(c).FillWidth().Gap(float32(6)).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Height(dashWeekPlotH).Gap(float32(4)).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+							ui.Column(c).Height(m.weekPlotH).Gap(float32(4)).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 								if d.Seconds > 0 {
 									ui.Text(c, shortSeconds(d.Seconds)).FontSize(presentation.SizeQuickTiny).TextColor(presentation.PanelFaint).SingleLine()
 								}
-								ui.Box(c).Width(dashWeekBarW).Height(height).Radius(float32(6)).Background(fill)
+								ui.Box(c).Width(m.weekBarW).Height(height).Radius(float32(5)).Background(fill)
 							})
-							ui.Text(c, labels[i]).FontSize(presentation.SizeQuickTiny).FontWeight(weight).TextColor(ink).SingleLine()
+							ui.Text(c, m.weekLabels[i]).FontSize(presentation.SizeQuickTiny).FontWeight(weight).TextColor(ink).SingleLine()
 						})
 					})
 				}
@@ -240,8 +374,8 @@ func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now ti
 
 		ui.Box(c).Width(float32(1)).FillHeight().Background(presentation.ColorBorder)
 
-		// 右栏：本周游戏排行（完整展示名称与比例条，不再挤成 76pt 缩略图）。
-		ui.Column(c).Grow(2).MinWidth(0).Gap(float32(10)).Children(func() {
+		// 右栏：本周游戏排行（按可用高度展示完整条数）。
+		ui.Column(c).Grow(rightGrow).MinWidth(0).Gap(float32(10)).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "本周游玩").FontSize(presentation.SizeQuickFine).FontWeight(500).TextColor(presentation.PanelFaint).SingleLine()
 				ui.Spacer(c)
@@ -249,12 +383,12 @@ func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now ti
 					ui.Text(c, fmt.Sprintf("%d 款", len(games))).FontSize(presentation.SizeQuickTiny).TextColor(presentation.PanelFaint).SingleLine()
 				}
 			})
-			p.dashboardGameRankList(c, games, 4, "本周暂无游玩记录")
+			p.dashboardGameRankList(c, games, m, "本周暂无游玩记录")
 		})
 	})
 }
 
-func (p *Panel) dashboardMonth(c *ui.Context, sessions []playtime.Session, now time.Time) {
+func (p *Panel) dashboardMonth(c *ui.Context, sessions []playtime.Session, now time.Time, m dashboardMetrics) {
 	shown := p.ShownMonth(now)
 	cells := playtime.MonthOf(sessions, shown, now)
 	var total int64
@@ -269,29 +403,30 @@ func (p *Panel) dashboardMonth(c *ui.Context, sessions []playtime.Session, now t
 	games := playtime.GamesDuring(sessions, shown, shown.AddDate(0, 1, 0), now)
 	baseline := playtime.PlayedBaseline(cells)
 
-	ui.Row(c).FillWidth().Gap(float32(22)).AlignItems(ui.Stretch).Children(func() {
-		// 左栏：26pt 清晰热力月历 + 图例（6 周月份也能完整落入 6×4 卡片内）。
+	ui.Row(c).FillWidth().Grow(1).Gap(m.colGap).AlignItems(ui.Stretch).Children(func() {
+		// 左栏：自适应大格热力月历 + 贴底图例，避免 5 周月份底部留空。
 		ui.Column(c).Shrink(0).Gap(float32(6)).Children(func() {
-			ui.Row(c).Gap(dashMonthGap).Children(func() {
+			ui.Row(c).Gap(m.monthGap).Children(func() {
 				for _, label := range []string{"日", "一", "二", "三", "四", "五", "六"} {
-					ui.Box(c).Size(dashMonthCell, float32(14)).Center().Children(func() {
+					ui.Box(c).Size(m.monthCell, float32(14)).Center().Children(func() {
 						ui.Text(c, label).FontSize(presentation.SizeQuickTiny).TextColor(presentation.PanelFaint).SingleLine()
 					})
 				}
 			})
-			ui.Column(c).Gap(dashMonthGap).Children(func() {
+			ui.Column(c).Gap(m.monthGap).Children(func() {
 				for start := 0; start < len(cells); start += 7 {
 					end := min(start+7, len(cells))
-					ui.Row(c).Gap(dashMonthGap).Children(func() {
+					ui.Row(c).Gap(m.monthGap).Children(func() {
 						for _, cell := range cells[start:end] {
-							dashMonthDayCell(c, cell, today, baseline, func(day time.Time) { p.ShowDay(day, now) })
+							dashMonthDayCell(c, cell, today, baseline, m.monthCell, func(day time.Time) { p.ShowDay(day, now) })
 						}
 						for range 7 - (end - start) {
-							ui.Box(c).Size(dashMonthCell, dashMonthCell)
+							ui.Box(c).Size(m.monthCell, m.monthCell)
 						}
 					})
 				}
 			})
+			ui.Spacer(c)
 			ui.Row(c).FillWidth().Padding(float32(2), 0, 0, 0).AlignItems(ui.Center).Children(func() {
 				heatLegend(c)
 			})
@@ -303,15 +438,19 @@ func (p *Panel) dashboardMonth(c *ui.Context, sessions []playtime.Session, now t
 		ui.Column(c).Grow(1).MinWidth(0).Gap(float32(8)).Children(func() {
 			meta := ""
 			if activeDays > 0 {
-				meta = fmt.Sprintf("活跃 %d 天 · 日均 %s", activeDays, playtime.FormatSeconds(total/int64(activeDays)))
+				if m.narrow {
+					meta = fmt.Sprintf("活跃 %d 天", activeDays)
+				} else {
+					meta = fmt.Sprintf("活跃 %d 天 · 日均 %s", activeDays, playtime.FormatSeconds(total/int64(activeDays)))
+				}
 			}
-			dashFigure(c, "本月合计", total, meta)
-			p.dashboardGameRankList(c, games, 4, "本月没有游戏时长统计")
+			dashFigure(c, "本月合计", total, meta, m.narrow)
+			p.dashboardGameRankList(c, games, m, "本月没有游戏时长统计")
 		})
 	})
 }
 
-func (p *Panel) dashboardGameRankList(c *ui.Context, games []playtime.GameDay, limit int, emptyText string) {
+func (p *Panel) dashboardGameRankList(c *ui.Context, games []playtime.GameDay, m dashboardMetrics, emptyText string) {
 	if len(games) == 0 {
 		ui.Column(c).FillWidth().Padding(float32(20), 0).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, emptyText).FontSize(presentation.SizeQuickFine).TextColor(presentation.PanelFaint).SingleLine()
@@ -319,11 +458,19 @@ func (p *Panel) dashboardGameRankList(c *ui.Context, games []playtime.GameDay, l
 		return
 	}
 	shown := games
-	if len(shown) > limit {
-		shown = shown[:limit]
+	if len(shown) > m.rankLimit {
+		shown = shown[:m.rankLimit]
 	}
 	maxSeconds := shown[0].Seconds
-	ui.Column(c).FillWidth().Gap(float32(7)).Children(func() {
+	nameSize := float32(13)
+	durSize := float32(12.5)
+	rowGap := float32(10)
+	if m.narrow {
+		nameSize = 12
+		durSize = 11.5
+		rowGap = 8
+	}
+	ui.Column(c).FillWidth().Gap(m.rankRowGap).Children(func() {
 		for index, game := range shown {
 			name := p.gameName(game)
 			ratio := float32(0)
@@ -334,16 +481,16 @@ func (p *Panel) dashboardGameRankList(c *ui.Context, games []playtime.GameDay, l
 			if index == 0 {
 				barColor = presentation.ColorBrand
 			}
-			ui.Row(c).FillWidth().Gap(float32(10)).AlignItems(ui.Center).Children(func() {
-				p.cover(c, game.AppID, float32(24), float32(36))
+			ui.Row(c).FillWidth().Gap(rowGap).AlignItems(ui.Center).Children(func() {
+				p.cover(c, game.AppID, m.rankCoverW, m.rankCoverH)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(float32(4)).Children(func() {
-					ui.Row(c).FillWidth().Gap(float32(8)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, name).FontSize(float32(13)).FontWeight(600).TextColor(presentation.PanelInk).SingleLine().Grow(1).MinWidth(0)
+					ui.Row(c).FillWidth().Gap(float32(6)).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, name).FontSize(nameSize).FontWeight(600).TextColor(presentation.PanelInk).SingleLine().Grow(1).MinWidth(0)
 						durColor := presentation.PanelFaint
 						if index == 0 {
 							durColor = presentation.PanelInk
 						}
-						ui.Text(c, playtime.FormatSeconds(game.Seconds)).FontSize(float32(12.5)).FontWeight(500).TextColor(durColor).SingleLine().Shrink(0)
+						ui.Text(c, playtime.FormatSeconds(game.Seconds)).FontSize(durSize).FontWeight(500).TextColor(durColor).SingleLine().Shrink(0)
 					})
 					dashShareBar(c, ratio, barColor)
 				})
@@ -352,14 +499,18 @@ func (p *Panel) dashboardGameRankList(c *ui.Context, games []playtime.GameDay, l
 	})
 }
 
-func dashFigure(c *ui.Context, label string, seconds int64, meta string) {
-	ui.Row(c).FillWidth().AlignItems(ui.End).Gap(float32(12)).Children(func() {
+func dashFigure(c *ui.Context, label string, seconds int64, meta string, narrow bool) {
+	numSize := float32(22)
+	if narrow {
+		numSize = 20
+	}
+	ui.Row(c).FillWidth().AlignItems(ui.End).Gap(float32(8)).Children(func() {
 		ui.Column(c).Gap(float32(2)).Children(func() {
 			ui.Text(c, label).FontSize(presentation.SizeQuickFine).TextColor(presentation.PanelFaint).SingleLine()
 			if seconds <= 0 {
-				ui.Text(c, "暂无数据").FontSize(float32(22)).FontWeight(700).TextColor(presentation.PanelFaint).SingleLine()
+				ui.Text(c, "暂无数据").FontSize(numSize).FontWeight(700).TextColor(presentation.PanelFaint).SingleLine()
 			} else {
-				ui.Text(c, playtime.FormatSeconds(seconds)).FontSize(float32(22)).FontWeight(700).TextColor(presentation.PanelNumber).SingleLine()
+				ui.Text(c, playtime.FormatSeconds(seconds)).FontSize(numSize).FontWeight(700).TextColor(presentation.PanelNumber).SingleLine()
 			}
 		})
 		ui.Spacer(c)
@@ -391,9 +542,9 @@ func dashShareBar(c *ui.Context, ratio float32, fill ui.Color) {
 	})
 }
 
-func dashMonthDayCell(c *ui.Context, cell playtime.CalendarDay, today time.Time, baseline int64, open func(time.Time)) {
+func dashMonthDayCell(c *ui.Context, cell playtime.CalendarDay, today time.Time, baseline int64, cellSize float32, open func(time.Time)) {
 	if cell.Blank {
-		ui.Box(c).Size(dashMonthCell, dashMonthCell)
+		ui.Box(c).Size(cellSize, cellSize)
 		return
 	}
 	c.Key("dash-play-cal-" + cell.Day.Format("2006-01-02"))
@@ -407,7 +558,7 @@ func dashMonthDayCell(c *ui.Context, cell playtime.CalendarDay, today time.Time,
 	if cell.Day.Equal(today) && level < 3 {
 		ink = presentation.ColorBrand
 	}
-	mark := ui.ButtonBase(c).Size(dashMonthCell, dashMonthCell).Radius(float32(6)).Background(presentation.HeatColor(level)).Center().Cursor(ui.CursorPointer)
+	mark := ui.ButtonBase(c).Size(cellSize, cellSize).Radius(float32(6)).Background(presentation.HeatColor(level)).Center().Cursor(ui.CursorPointer)
 	switch {
 	case mark.Pressed():
 		mark.Background(presentation.PanelPress)
@@ -420,12 +571,16 @@ func dashMonthDayCell(c *ui.Context, cell playtime.CalendarDay, today time.Time,
 	if cell.Day.Equal(today) {
 		mark.Border(1, presentation.ColorBrand)
 	}
+	fontSize := float32(11.5)
+	if cellSize <= 24 {
+		fontSize = 10.5
+	}
 	mark.Children(func() {
 		weight := 400
 		if cell.Day.Equal(today) || level >= 3 {
 			weight = 600
 		}
-		ui.Text(c, fmt.Sprintf("%d", cell.Day.Day())).FontSize(float32(11.5)).FontWeight(weight).TextColor(ink).SingleLine()
+		ui.Text(c, fmt.Sprintf("%d", cell.Day.Day())).FontSize(fontSize).FontWeight(weight).TextColor(ink).SingleLine()
 	})
 }
 
@@ -444,11 +599,11 @@ func dashSessionChip(c *ui.Context, run playtime.Run, ink ui.Color) {
 		})
 }
 
-func dashBarHeight(seconds, tallest int64) float32 {
+func dashBarHeight(seconds, tallest int64, barMax float32) float32 {
 	if seconds <= 0 || tallest <= 0 {
 		return 3
 	}
-	height := dashWeekBarMax * float32(seconds) / float32(tallest)
+	height := barMax * float32(seconds) / float32(tallest)
 	if height < 6 {
 		height = 6
 	}

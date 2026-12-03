@@ -79,6 +79,8 @@ type Deps struct {
 	Translate *translate.Translate
 	// Flash 是文字闪念文档。没有它的 State 不绘制输入行，也没有历史。
 	Flash *flash.Service
+	// QRHistory 保存二维码本地解码历史。不依赖翻译服务，单独注入。
+	QRHistory *translate.QRHistoryStore
 	// Diary 是个人日记服务。DiaryUnavailable 为 true 时仍保留入口并提示数据库不可读，绝不覆盖原文件。
 	Diary            *diary.Service
 	DiaryUnavailable bool
@@ -164,6 +166,7 @@ type State struct {
 	clipboardUI          *clipboardui.State
 	translate            *translate.Translate
 	translationUI        *translateui.State
+	toolsTab             toolsTabKind
 	flashUI              *flashui.State
 	diaryUI              *diaryui.State
 	liveUI               *liveui.State
@@ -489,7 +492,7 @@ func New(app *mygo.Application, deps Deps) (*State, error) {
 		}
 		return nil
 	}, func() { state.refreshAsync(true) }, keyMark)
-	state.translationUI = translateui.New(translateui.Config{Service: deps.Translate, Clipboard: deps.Clipboard, Screenshot: deps.Screenshot, RegionCapture: deps.RegionCapture, Shortcuts: deps.Shortcuts, Host: state.featureHost(), Dark: func() bool { return state.dark }, Notifier: state.notifier, ConnectionsBusy: func() bool { return state.credentialUI.Form.Busy != "" }, CopyMark: copyMark, PinMark: pinMark, CloseMark: closeMark, ScreenshotMark: screenshotMark, TranslationMark: translationMark})
+	state.translationUI = translateui.New(translateui.Config{Service: deps.Translate, QRHistory: deps.QRHistory, Clipboard: deps.Clipboard, Screenshot: deps.Screenshot, RegionCapture: deps.RegionCapture, Shortcuts: deps.Shortcuts, Host: state.featureHost(), Dark: func() bool { return state.dark }, Notifier: state.notifier, ConnectionsBusy: func() bool { return state.credentialUI.Form.Busy != "" }, CopyMark: copyMark, PinMark: pinMark, CloseMark: closeMark, ScreenshotMark: screenshotMark, TranslationMark: translationMark})
 	state.panelUI = panelui.New(deps.Panels, state.featureHost(), state.openSettings, deepseekMark, codexMark, grokMark, gaugeMark, refreshMark)
 	state.preferencesUI = preferencesui.New(deps.Autostart, state.featureHost())
 	state.layoutUI = preferencesui.NewLayout(quickLayout, deps.QuickWindowLayoutStore, state.featureHost(), layoutMark, eyeMark, eyeOffMark, gripMark, map[string]presentation.PanelMark{

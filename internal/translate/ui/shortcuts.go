@@ -332,7 +332,7 @@ func (s *State) shortcutNote() (string, presentation.NoteKind) {
 // 不告知用户，就会看到工具静默改为读取剪贴板而不知原因。
 func selectionPlatformNote() string {
 	if runtime.GOOS == "darwin" {
-		return "macOS 取词需要在「系统设置 > 隐私与安全性 > 辅助功能」中允许 Boku；点下方按钮可让系统列出 Boku 并弹出授权窗口。未授权时会改为读取剪贴板。"
+		return "macOS 取词需要在「系统设置 > 隐私与安全性 > 辅助功能」中允许 Boku；更新版本后若开关已是开启状态，请先用「-」移除再重新添加。未授权时会回落到剪贴板。"
 	}
 	return ""
 }
