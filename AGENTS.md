@@ -195,28 +195,10 @@ testdata/       适配器测试用的原始响应样本
 - HTTP 测试使用 `httptest`，禁止真实出网。
 - 涉及并发与定时器的代码必须能通过 `go test -race`。
 
-## Task Discipline
+## 协作与交付
 
-完成后报告：
-
-```text
-Changed files:
-...
-
-Behavior:
-...
-
-Tests:
-...
-
-Risks:
-...
-
-Follow-ups:
-...
-```
-
-如果发现当前 Task 之外的问题：可以记录，不要顺手修复。
+- 一次只处理当前任务；发现范围外的问题只记录，不顺手修复或重构。
+- 完成后简短交代：改了什么、实际跑了哪些验证（未验证项明确标出）；确有风险或遗留问题再提，无则省略，不套固定模板。
 
 ## Coding Style
 
@@ -234,4 +216,3 @@ Task 只有在以下条件全部满足时才算完成：
 - `gofmt`、`go vet`、`go tool mygo vet` 没有报错
 - 没有修改任务范围外的业务行为
 - 文档需要更新时已经更新
-- 输出 changed files / behavior / tests / risks / follow-ups

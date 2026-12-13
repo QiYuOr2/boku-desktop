@@ -28,11 +28,11 @@ func ParseMoney(s string) (int64, error) {
 		return 0, fmt.Errorf("%w: it is empty", ErrInvalidMoney)
 	}
 	whole, fraction, hasPoint := strings.Cut(text, ".")
-	if !isDigits(whole) {
+	if !IsDigits(whole) {
 		return 0, fmt.Errorf("%w: %q is not a number", ErrInvalidMoney, text)
 	}
 	if hasPoint {
-		if !isDigits(fraction) {
+		if !IsDigits(fraction) {
 			return 0, fmt.Errorf("%w: %q is not a number", ErrInvalidMoney, text)
 		}
 		if len(fraction) > MoneyPrecision {
@@ -114,7 +114,7 @@ func CurrencySymbol(currency string) string {
 	}
 }
 
-func isDigits(s string) bool {
+func IsDigits(s string) bool {
 	if s == "" {
 		return false
 	}
@@ -131,4 +131,9 @@ func abs(v int64) int64 {
 		return -v
 	}
 	return v
+}
+
+// IsDigitsN reports whether s has exact length n and consists solely of ASCII digits.
+func IsDigitsN(s string, n int) bool {
+	return len(s) == n && IsDigits(s)
 }

@@ -1,0 +1,69 @@
+package ui
+
+import (
+	"testing"
+
+	"boku/internal/domain"
+	"boku/internal/panel"
+)
+
+func TestBalancePrimaryShare(t *testing.T) {
+	// 按 DeepSeek 真实指标顺序（grantedMinor 在前、toppedUpMinor 在后）构造，确保充值始终为主段。
+	metrics := []domain.Metric{
+		{Key: "balanceMinor", Label: "总余额"},
+		{Key: "grantedMinor", Label: "赠送余额"},
+		{Key: "toppedUpMinor", Label: "充值余额"},
+	}
+
+	makeView := func(obs ...domain.Observation) panel.View {
+		return panel.View{
+			Metrics:  metrics,
+			Snapshot: domain.Snapshot{Observations: obs},
+		}
+	}
+
+	// happy path: toppedUp 4000 / total 4820 -> 83%（即使 grantedMinor 排在 Metrics[1]）
+	if pct, ok := balancePrimaryShare(makeView(
+		domain.Observation{MetricKey: "balanceMinor", Value: domain.NumberValue(4820)},
+		domain.Observation{MetricKey: "grantedMinor", Value: domain.NumberValue(820)},
+		domain.Observation{MetricKey: "toppedUpMinor", Value: domain.NumberValue(4000)},
+	)); !ok || pct != 83 {
+		t.Fatalf("happy path = (%d, %v), want (83, true)", pct, ok)
+	}
+
+	// 全充值余额（赠送为 0）应为 100% 实色，而不是 0% 浅色。
+	if pct, ok := balancePrimaryShare(makeView(
+		domain.Observation{MetricKey: "balanceMinor", Value: domain.NumberValue(1949)},
+		domain.Observation{MetricKey: "grantedMinor", Value: domain.NumberValue(0)},
+		domain.Observation{MetricKey: "toppedUpMinor", Value: domain.NumberValue(1949)},
+	)); !ok || pct != 100 {
+		t.Fatalf("all topped-up = (%d, %v), want (100, true)", pct, ok)
+	}
+
+	// invalid input: zero total or missing observations
+	if _, ok := balancePrimaryShare(makeView(
+		domain.Observation{MetricKey: "balanceMinor", Value: domain.NumberValue(0)},
+		domain.Observation{MetricKey: "toppedUpMinor", Value: domain.NumberValue(0)},
+	)); ok {
+		t.Fatal("zero total should not produce a ratio")
+	}
+	if _, ok := balancePrimaryShare(makeView(
+		domain.Observation{MetricKey: "balanceMinor", Value: domain.NumberValue(1000)},
+	)); ok {
+		t.Fatal("missing primary observation should not produce a ratio")
+	}
+
+	// edge case: clamping negative / >100%
+	if pct, ok := balancePrimaryShare(makeView(
+		domain.Observation{MetricKey: "balanceMinor", Value: domain.NumberValue(100)},
+		domain.Observation{MetricKey: "toppedUpMinor", Value: domain.NumberValue(150)},
+	)); !ok || pct != 100 {
+		t.Fatalf("overflow clamp = (%d, %v), want (100, true)", pct, ok)
+	}
+	if pct, ok := balancePrimaryShare(makeView(
+		domain.Observation{MetricKey: "balanceMinor", Value: domain.NumberValue(100)},
+		domain.Observation{MetricKey: "toppedUpMinor", Value: domain.NumberValue(-20)},
+	)); !ok || pct != 0 {
+		t.Fatalf("negative clamp = (%d, %v), want (0, true)", pct, ok)
+	}
+}

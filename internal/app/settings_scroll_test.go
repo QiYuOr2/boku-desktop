@@ -30,3 +30,25 @@ func TestSettingsTargetYClampsAndOffsetsViewport(t *testing.T) {
 		t.Fatalf("settingsTargetY above anchor = %v, want 0", got)
 	}
 }
+
+func TestSettingsTabForSectionCoversAllSections(t *testing.T) {
+	cases := map[settingsSectionKind]settingsTabKind{
+		sectionAPIKey:           settingsTabSources,
+		sectionAnime:            settingsTabSources,
+		sectionBilibili:         settingsTabSources,
+		sectionTranslate:        settingsTabTranslate,
+		sectionLive:             settingsTabTranslate,
+		sectionClipboard:        settingsTabTools,
+		sectionDiary:            settingsTabTools,
+		sectionFlash:            settingsTabTools,
+		sectionQuickLayout:      settingsTabLayout,
+		sectionGeneral:          settingsTabLayout,
+		sectionAbout:            settingsTabAbout,
+		settingsSectionKind(99): settingsTabSources, // unknown fallback
+	}
+	for sec, want := range cases {
+		if got := settingsTabForSection(sec); got != want {
+			t.Errorf("settingsTabForSection(%v) = %v, want %v", sec, got, want)
+		}
+	}
+}

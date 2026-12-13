@@ -31,7 +31,7 @@ func (s *State) SettingsView(c *ui.Context, head *ui.Handle) {
 				presentation.SettingsRow(c, func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(presentation.GroupGap).Children(func() {
 						ui.Text(c, "默认地点").FontSize(presentation.SizeBody).FontWeight(500).TextColor(presentation.ColorText).SingleLine().Grow(1)
-						ui.Switch(c, &s.sync.draftSettings.LocationEnabled).Label("默认地点").Shrink(0)
+						presentation.TactileSwitch(c, &s.sync.draftSettings.LocationEnabled, "默认地点", nil)
 					})
 					if s.sync.draftSettings.LocationEnabled {
 						presentation.InputFrame(c, ui.TextInput(c, &s.sync.draftSettings.LocationPlace).
@@ -44,7 +44,7 @@ func (s *State) SettingsView(c *ui.Context, head *ui.Handle) {
 				presentation.SettingsRow(c, func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(presentation.GroupGap).Children(func() {
 						ui.Text(c, "自动获取天气").FontSize(presentation.SizeBody).FontWeight(500).TextColor(presentation.ColorText).SingleLine().Grow(1)
-						ui.Switch(c, &s.sync.draftSettings.WeatherEnabled).Label("自动获取天气").Shrink(0)
+						presentation.TactileSwitch(c, &s.sync.draftSettings.WeatherEnabled, "自动获取天气", nil)
 					})
 					if s.sync.draftSettings.WeatherEnabled {
 						presentation.InputFrame(c, ui.TextInput(c, &s.sync.draftSettings.WeatherPlace).

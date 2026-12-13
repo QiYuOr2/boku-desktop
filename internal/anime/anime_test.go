@@ -35,6 +35,28 @@ func TestReleasesRejectsMalformedAirdate(t *testing.T) {
 	}
 }
 
+func TestReleasesSkipsIncompleteAirdatePlaceholders(t *testing.T) {
+	start := time.Date(2026, 10, 20, 0, 0, 0, 0, shanghaiZone)
+	payload := []byte(`{"data":[
+		{"id":1,"type":0,"sort":1,"name":"空","airdate":""},
+		{"id":2,"type":0,"sort":2,"name":"仅年份","airdate":"2099"},
+		{"id":3,"type":0,"sort":3,"name":"仅年月","airdate":"2026-12"},
+		{"id":4,"type":0,"sort":4,"name":"零日","airdate":"2026-12-00"},
+		{"id":5,"type":0,"sort":5,"name":"全零","airdate":"0000-00-00"},
+		{"id":6,"type":0,"sort":6,"name":"今天","airdate":"2026-10-20"}
+	]}`)
+	items, err := releases(7, "动画", "", payload, start, start.AddDate(0, 0, 1))
+	if err != nil || len(items) != 1 || items[0].EpisodeID != 6 {
+		t.Fatalf("releases = %#v, %v", items, err)
+	}
+	for _, invalid := range []string{"nope", "2026-13", "2026-13-00", "2026-02-29", "2026-1-01"} {
+		badPayload := []byte(`{"data":[{"id":9,"type":0,"airdate":"` + invalid + `"}]}`)
+		if _, err := releases(7, "动画", "", badPayload, start, start.AddDate(0, 0, 1)); !errors.Is(err, domain.ErrProviderBadResponse) {
+			t.Errorf("airdate %q: error = %v, want ErrProviderBadResponse", invalid, err)
+		}
+	}
+}
+
 func TestReleasesAcceptsUntitledEpisodes(t *testing.T) {
 	start := time.Date(2026, 10, 20, 0, 0, 0, 0, shanghaiZone)
 	for _, tc := range []struct {

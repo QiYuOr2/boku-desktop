@@ -367,63 +367,9 @@ func services(userData, version string, extraSections ...settings.Section) (*pan
 		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare Bilibili UP monitoring: %w", err)
 	}
 
-	// Provider 与 Adapter 成对注册：缺 Adapter 的 Provider 只会在之后、在用户面前失败。
-	registry := panel.NewRegistry()
-	if err := registry.Register(
-		deepseekpanel.New(client),
-		deepseekpanel.NewAdapter(),
-	); err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("register the deepseek provider: %w", err)
-	}
-	if err := registry.Register(
-		codexpanel.New(client),
-		codexpanel.NewAdapter(),
-	); err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("register the codex provider: %w", err)
-	}
-	if err := registry.Register(
-		grokpanel.New(client),
-		grokpanel.NewAdapter(),
-	); err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("register the grok provider: %w", err)
-	}
-	if err := registry.Validate(); err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("the provider registry is incomplete: %w", err)
-	}
-
-	// Codex 额度的凭据不属于 Boku：它是 Codex CLI 已做的 ChatGPT 登录，就地读取并在内存中刷新（安全设计 §9）。
-	codexLogin := codexpanel.NewLogin(codexpanel.LoginOptions{Client: client})
-	grokLogin := grokpanel.NewLogin(grokpanel.LoginOptions{Client: client, Secrets: secrets})
-	if err := grokLogin.Remember(context.Background()); err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("read the Grok login: %w", err)
-	}
-
-	// 应用展示的面板。新增一个就在这里加一条定义；面板服务会用 Provider 自己的契约校验它。标为 optional 的面板用户可在设置窗口关掉，其开关与其它应用设置存在同一文件里。
-	panels, err := panel.NewPanels(registry, secretStore, panelSettings, prefs, []panel.PanelDef{
-		{
-			Panel:   deepseekpanel.Panel(),
-			Metrics: deepseekpanel.Metrics(),
-		},
-		{
-			Panel:              codexpanel.Panel(),
-			Metrics:            codexpanel.Metrics(),
-			OptionalMetricKeys: codexpanel.OptionalMetricKeys(),
-			// 额度来自本机 Codex CLI 自己的登录，因此读取它需用户允许。
-			Optional: true,
-		},
-		{
-			Panel:              grokpanel.Panel(),
-			Metrics:            grokpanel.Metrics(),
-			OptionalMetricKeys: grokpanel.OptionalMetricKeys(),
-			Optional:           true,
-		},
-	}, codexLogin, grokLogin)
+	panels, err := buildPanels(client, secretStore, secrets, panelSettings, prefs)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare the panels: %w", err)
-	}
-	// 开关在这里读一次：一帧不得读文件。
-	if err := panels.LoadChoices(context.Background()); err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("read the panel switches: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, err
 	}
 
 	// 剪贴板在平台拥有的线程上读写，所以每次调用都经 MyGo 的调度器。
@@ -452,41 +398,9 @@ func services(userData, version string, extraSections ...settings.Section) (*pan
 		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare the clipboard: %w", err)
 	}
 
-	// 工具可询问的翻译器。与面板一样，新增一个就在这里加一次注册；与 Provider 不同，翻译器独立存在：它直接以领域自己的语言作答，无需配对 Adapter。
-	translators := translate.NewRegistry()
-	if err := translators.Register(deepseektranslator.New(client)); err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("register the deepseek translator: %w", err)
-	}
-	// 免费引擎：无需 key、无需账号，正是全新安装后能按快捷键就得到答案、而不是被导到一个「去哪买」页面的原因。它们是两个翻译器而非一个，因为设置窗口把它们作为两个选择——用户选哪个引擎，就询问哪个。
-	if err := translators.Register(freetranslator.NewMicrosoft(client)); err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("register the free microsoft translator: %w", err)
-	}
-	if err := translators.Register(freetranslator.NewBilibili(client)); err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("register the free bilibili translator: %w", err)
-	}
-	// 用户自己运行的服务：每个已存服务一个翻译器，各有自己的 id、地址与名称。存在哪些是设置文件的答案，用户从设置窗口添加——因此注册表拿到的是「追上用户新增内容」的能力，而不是在此写死的一组。
-	own := newOwnServices(client, translators, translateSettings)
-	if err := own.registerAll(); err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, err
-	}
-	translation, err := translate.NewTranslate(translate.TranslateOptions{
-		Translators: translators,
-		Secrets:     secretStore,
-		Section:     translateSettings,
-		Settings:    prefs,
-		// 先询问选区、再询问剪贴板：用户选中的就是其本意，剪贴板则是最后复制的内容。当应用什么都不发布时，选区设备会借用剪贴板——请应用复制，再把剪贴板放回——因此工具被告知把这份借来的值排除在历史之外。
-		Selection: selection.New(selection.Options{
-			Clipboard:  device,
-			BeforeCopy: clip.IgnoreTheNextCopy,
-			// 剪贴板的写入计数器是平台自身的，选区工具用的是 Windows 用的同一个。macOS 上，没有它，复制回退无法区分「未选中任何内容」和「又复制了同样的文本」。
-			Sequence: device.ChangeCount,
-		}),
-		Clipboard: device,
-		History:   translate.NewHistoryStore(filepath.Join(userData, translate.HistoryFileName), domain.SystemClock{}),
-		Clock:     domain.SystemClock{},
-	})
+	translation, own, err := buildTranslate(userData, client, secretStore, translateSettings, prefs, device, clip)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare the translation tool: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, err
 	}
 	// 游戏时长是本地且在运行时可选：读不了的文件由 Open 内部记日志，无法列出进程的桌面干脆不启动记录器。
 	playtimeRecorder := playtime.Open(userData, playtimeSettings)
@@ -548,4 +462,103 @@ func recordPanics() {
 	}
 	slog.Error("boku panicked", "reason", reason, "stack", string(debug.Stack()))
 	panic(reason)
+}
+
+func buildPanels(
+	client *httpc.Client,
+	secretStore domain.SecretStore,
+	secrets *credential.Secrets,
+	panelSettings *panel.Section,
+	prefs *settings.Store,
+) (*panel.Panels, error) {
+	// Provider 与 Adapter 成对注册：缺 Adapter 的 Provider 只会在之后、在用户面前失败。
+	registry := panel.NewRegistry()
+	if err := registry.Register(deepseekpanel.New(client), deepseekpanel.NewAdapter()); err != nil {
+		return nil, fmt.Errorf("register the deepseek provider: %w", err)
+	}
+	if err := registry.Register(codexpanel.New(client), codexpanel.NewAdapter()); err != nil {
+		return nil, fmt.Errorf("register the codex provider: %w", err)
+	}
+	if err := registry.Register(grokpanel.New(client), grokpanel.NewAdapter()); err != nil {
+		return nil, fmt.Errorf("register the grok provider: %w", err)
+	}
+	if err := registry.Validate(); err != nil {
+		return nil, fmt.Errorf("the provider registry is incomplete: %w", err)
+	}
+
+	// Codex 额度的凭据不属于 Boku：它是 Codex CLI 已做的 ChatGPT 登录，就地读取并在内存中刷新（安全设计 §9）。
+	codexLogin := codexpanel.NewLogin(codexpanel.LoginOptions{Client: client})
+	grokLogin := grokpanel.NewLogin(grokpanel.LoginOptions{Client: client, Secrets: secrets})
+	if err := grokLogin.Remember(context.Background()); err != nil {
+		return nil, fmt.Errorf("read the Grok login: %w", err)
+	}
+
+	panels, err := panel.NewPanels(registry, secretStore, panelSettings, prefs, []panel.PanelDef{
+		{
+			Panel:   deepseekpanel.Panel(),
+			Metrics: deepseekpanel.Metrics(),
+		},
+		{
+			Panel:              codexpanel.Panel(),
+			Metrics:            codexpanel.Metrics(),
+			OptionalMetricKeys: codexpanel.OptionalMetricKeys(),
+			Optional:           true,
+		},
+		{
+			Panel:              grokpanel.Panel(),
+			Metrics:            grokpanel.Metrics(),
+			OptionalMetricKeys: grokpanel.OptionalMetricKeys(),
+			Optional:           true,
+		},
+	}, codexLogin, grokLogin)
+	if err != nil {
+		return nil, fmt.Errorf("prepare the panels: %w", err)
+	}
+	if err := panels.LoadChoices(context.Background()); err != nil {
+		return nil, fmt.Errorf("read the panel switches: %w", err)
+	}
+	return panels, nil
+}
+
+func buildTranslate(
+	userData string,
+	client *httpc.Client,
+	secretStore domain.SecretStore,
+	translateSettings *translate.Section,
+	prefs *settings.Store,
+	device *clipboarddevice.Device,
+	clip *clipboard.Clipboard,
+) (*translate.Translate, *ownServices, error) {
+	translators := translate.NewRegistry()
+	if err := translators.Register(deepseektranslator.New(client)); err != nil {
+		return nil, nil, fmt.Errorf("register the deepseek translator: %w", err)
+	}
+	if err := translators.Register(freetranslator.NewMicrosoft(client)); err != nil {
+		return nil, nil, fmt.Errorf("register the free microsoft translator: %w", err)
+	}
+	if err := translators.Register(freetranslator.NewBilibili(client)); err != nil {
+		return nil, nil, fmt.Errorf("register the free bilibili translator: %w", err)
+	}
+	own := newOwnServices(client, translators, translateSettings)
+	if err := own.registerAll(); err != nil {
+		return nil, nil, err
+	}
+	translation, err := translate.NewTranslate(translate.TranslateOptions{
+		Translators: translators,
+		Secrets:     secretStore,
+		Section:     translateSettings,
+		Settings:    prefs,
+		Selection: selection.New(selection.Options{
+			Clipboard:  device,
+			BeforeCopy: clip.IgnoreTheNextCopy,
+			Sequence:   device.ChangeCount,
+		}),
+		Clipboard: device,
+		History:   translate.NewHistoryStore(filepath.Join(userData, translate.HistoryFileName), domain.SystemClock{}),
+		Clock:     domain.SystemClock{},
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("prepare the translation tool: %w", err)
+	}
+	return translation, own, nil
 }

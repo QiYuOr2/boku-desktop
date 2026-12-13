@@ -68,7 +68,7 @@ func (s *State) SettingsView(c *ui.Context) {
 						ui.Text(c, note).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted).Wrap().LineHeight(1.5)
 					}
 				})
-				ui.Switch(c, &on).Label(label).Shrink(0).OnClick(func() { s.setPanelOn(item.Panel.ID, on) })
+				presentation.TactileSwitch(c, &on, label, func(next bool) { s.setPanelOn(item.Panel.ID, next) })
 			})
 			if item.Panel.ProviderID == "grok" && s.panelService.DeviceLoggedIn(item.Panel.ProviderID) {
 				ui.Row(c).FillWidth().Children(func() {

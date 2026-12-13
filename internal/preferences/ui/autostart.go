@@ -188,7 +188,7 @@ func (s *State) autostartSwitch(c *ui.Context) {
 		presentation.SettingsRow(c, func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(presentation.GroupGap).Children(func() {
 				ui.Text(c, autostartLabel).FontSize(presentation.SizeBody).FontWeight(500).TextColor(presentation.ColorText).SingleLine().Grow(1)
-				ui.Switch(c, &on).Label(autostartLabel).Shrink(0).OnClick(func() { s.setAutostart(on) })
+				presentation.TactileSwitch(c, &on, autostartLabel, func(next bool) { s.setAutostart(next) })
 			})
 			if status.text != "" {
 				presentation.Notice(c, status.kind, status.text)

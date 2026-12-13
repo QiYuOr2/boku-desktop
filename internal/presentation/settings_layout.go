@@ -51,15 +51,60 @@ func SettingsDivider(c *ui.Context) {
 	ui.Row(c).FillWidth().Height(1).Shrink(0).Background(ColorHairline)
 }
 
-// SettingsSwitchRow 绘制标准布尔设置项：左为名称（及必要的约束/状态行），右为 Switch。
+// TactileSwitch 绘制视觉稿标志性的 44×24 内凹硬件 LED 拨动开关：
+// 开启态左侧点亮 5×5 品牌绿 LED 圆点、右侧为 18×18 悬浮圆钮；关闭态圆钮居左、轨道保持安静中性色。
+func TactileSwitch(c *ui.Context, on *bool, label string, onToggle func(bool)) ui.Element {
+	state := on != nil && *on
+	btn := ui.ButtonBase(c).
+		Label(label).
+		Size(float32(44), float32(24)).
+		Radius(float32(12)).
+		Padding(float32(2), float32(2)).
+		Background(ColorTrack).
+		Border(1, ColorBorder).
+		AlignItems(ui.Center).
+		Focusable().
+		Role(ui.RoleSwitch).
+		Checked(state).
+		Cursor(ui.CursorPointer).
+		Shrink(0)
+	if btn.Hovered() || btn.Focused() {
+		btn = btn.Border(1, ColorTextMuted)
+	}
+	btn.Children(func() {
+		if state {
+			ui.Box(c).Size(float32(18), float32(18)).Shrink(0).Center().Children(func() {
+				ui.Box(c).Size(float32(5), float32(5)).Radius(999).Background(ColorBrand)
+			})
+			ui.Spacer(c)
+			ui.Box(c).Size(float32(18), float32(18)).Shrink(0).Radius(999).
+				Background(ColorThumb).
+				Border(1, ColorBorder)
+			return
+		}
+		ui.Box(c).Size(float32(18), float32(18)).Shrink(0).Radius(999).
+			Background(ColorThumb).
+			Border(1, ColorBorder)
+		ui.Spacer(c)
+	})
+	if btn.Clicked() {
+		next := !state
+		if on != nil {
+			*on = next
+		}
+		if onToggle != nil {
+			onToggle(next)
+		}
+	}
+	return btn
+}
+
+// SettingsSwitchRow 绘制标准布尔设置项：左为名称（及必要的约束/状态行），右为 TactileSwitch。
 func SettingsSwitchRow(c *ui.Context, title, note string, on *bool, onToggle func(bool)) {
 	SettingsRow(c, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(GroupGap).Children(func() {
 			settingRowTitle(c, title, note)
-			sw := ui.Switch(c, on).Label(title).Shrink(0)
-			if onToggle != nil {
-				sw.OnClick(func() { onToggle(*on) })
-			}
+			TactileSwitch(c, on, title, onToggle)
 		})
 	})
 }

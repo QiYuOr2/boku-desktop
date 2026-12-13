@@ -6,7 +6,6 @@ import (
 	"boku/internal/presentation"
 	"fmt"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,7 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// QuickView 绘制快捷窗口底部的一行剪贴板内容。有实际内容时才绘制。
+// QuickView 绘制快捷窗口底部的剪贴板预览卡片（独立圆角 12 白卡 + 「历史 ›」键帽，
+// 融入悬浮窗主体 10px 卡片间距，不与上方卡片相撞）。有实际内容时才绘制。
 func (s *State) QuickView(c *ui.Context, design presentation.ClipboardDesign) {
 	s.design = design
 	content, ok := s.clipboardLatest()
@@ -23,30 +23,33 @@ func (s *State) QuickView(c *ui.Context, design presentation.ClipboardDesign) {
 		return
 	}
 
-	ui.Column(c).FillWidth().
-		Padding(float32(4), float32(12), float32(10), float32(12)).
+	ui.Row(c).FillWidth().
+		Padding(float32(9), float32(10), float32(9), float32(12)).
+		Radius(presentation.RadiusCard).
+		Border(1, presentation.ColorBorder).
+		Background(presentation.ColorSurface).
+		AlignItems(ui.Center).
+		Gap(float32(8)).
 		Children(func() {
-			ui.Row(c).FillWidth().
-				Padding(float32(6), float32(10)).
-				Radius(float32(8)).
-				Border(1, s.design.PanelBorder).
-				Background(s.design.PanelField).
-				AlignItems(ui.Center).
-				Gap(float32(8)).
-				Children(func() {
-					ui.Icon(c, s.design.Mark).Size(float32(14), float32(14)).Shrink(0).TextColor(s.design.PanelFaint)
-					ui.Text(c, content.Display).FontSize(s.design.SizeSmall).TextColor(s.design.PanelBody).SingleLine()
-					ui.Spacer(c)
-					if button := s.quickHistoryButton(c); button.Clicked() {
-						s.openHistory()
-					}
-				})
+			ui.Icon(c, s.design.Mark).Size(float32(14), float32(14)).Shrink(0).TextColor(s.design.PanelFaint)
+			ui.Text(c, content.Display).FontSize(float32(11.5)).Font("monospace").TextColor(s.design.PanelBody).SingleLine().Grow(1).MinWidth(0)
+			btn := ui.ButtonBase(c).Label("历史").
+				Padding(float32(2), float32(8)).
+				Radius(float32(6)).
+				Background(presentation.ColorMuted).
+				Border(1, presentation.ColorBorder).
+				Cursor(ui.CursorPointer).
+				Shrink(0)
+			if btn.Hovered() || btn.Focused() {
+				btn = btn.Background(presentation.ColorHover)
+			}
+			btn.Children(func() {
+				ui.Text(c, "历史 ›").FontSize(float32(10.5)).FontWeight(500).TextColor(presentation.ColorTextMuted).SingleLine()
+			})
+			if btn.Clicked() {
+				s.openHistory()
+			}
 		})
-}
-
-// quickHistoryButton 是从剪贴板行进入历史的入口。
-func (s *State) quickHistoryButton(c *ui.Context) ui.Element {
-	return s.design.WordButton(c, "历史")
 }
 
 // clipboardLatest 返回最近一次观测到的记录，以及是否有内容。
@@ -82,7 +85,7 @@ func (s *State) clipboardHistoryError() error {
 }
 
 // DashboardContent 绘制可嵌入主窗口看板 Bento 卡片的最近 N 条剪贴板记录：
-// 采用极简 90/10 中性风格（无多余彩色底块与行间分割线），与看板其余模块头高及间距统一。
+// 采用 1px 细线分隔的扁平单层行，与动画更新 / B站 UP 卡片保持同一头高与排版语言。
 func (s *State) DashboardContent(c *ui.Context, design presentation.ClipboardDesign, limit int, onOpenAll func()) {
 	s.design = design
 	if limit <= 0 {
@@ -92,36 +95,44 @@ func (s *State) DashboardContent(c *ui.Context, design presentation.ClipboardDes
 	if len(entries) > limit {
 		entries = entries[:limit]
 	}
-	ui.Column(c).Fill().Gap(float32(8)).Children(func() {
-		ui.Row(c).FillWidth().Padding(0, float32(8)).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-				ui.Box(c).Size(float32(20), float32(20)).Shrink(0).Radius(float32(6)).Background(presentation.ColorMuted).Center().Children(func() {
-					ui.Icon(c, design.Mark).Size(float32(12), float32(12)).TextColor(presentation.ColorTextMuted)
-				})
+	ui.Column(c).Fill().Children(func() {
+		ui.Row(c).FillWidth().Padding(float32(10), float32(14)).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(float32(7)).Children(func() {
+				ui.Icon(c, design.Mark).Size(float32(14), float32(14)).Shrink(0).TextColor(presentation.ColorTextMuted)
 				ui.Text(c, "剪贴板").
 					FontSize(presentation.SizeQuickName).
 					FontWeight(600).
 					TextColor(presentation.PanelInk).
 					SingleLine()
-				if len(entries) > 0 {
-					ui.Box(c).Background(presentation.ColorMuted).Radius(float32(10)).Padding(float32(2), float32(6)).Children(func() {
-						ui.Text(c, strconv.Itoa(len(entries))).FontSize(presentation.SizeQuickTiny).FontWeight(600).TextColor(presentation.ColorTextMuted).SingleLine()
-					})
-				}
 			})
 			ui.Spacer(c)
-			if onOpenAll != nil && presentation.TextAction(c, "全部", presentation.ColorTextMuted).Clicked() {
-				onOpenAll()
+			if onOpenAll != nil {
+				btn := ui.ButtonBase(c).Label("全部").
+					Padding(float32(2), float32(8)).
+					Radius(float32(6)).
+					Background(presentation.ColorMuted).
+					Border(1, presentation.ColorBorder).
+					Cursor(ui.CursorPointer)
+				if btn.Hovered() || btn.Focused() {
+					btn = btn.Background(presentation.ColorHover)
+				}
+				btn.Children(func() {
+					ui.Text(c, "全部 ›").FontSize(float32(10.5)).FontWeight(500).TextColor(presentation.ColorTextMuted).SingleLine()
+				})
+				if btn.Clicked() {
+					onOpenAll()
+				}
 			}
 		})
+		presentation.RowDivider(c)
 		if err := s.clipboardHistoryError(); err != nil {
-			ui.Column(c).FillWidth().Padding(0, float32(8)).Children(func() {
+			ui.Column(c).FillWidth().Padding(float32(10), float32(14)).Children(func() {
 				s.design.Notice(c, true, "读不到历史："+s.design.FriendlyError(err))
 			})
 			return
 		}
 		if len(entries) == 0 {
-			ui.Column(c).FillWidth().Padding(0, float32(8)).Children(func() {
+			ui.Column(c).FillWidth().Padding(float32(12), float32(14)).Children(func() {
 				ui.Text(c, "暂无剪贴板记录").
 					FontSize(presentation.SizeQuickFine).
 					TextColor(presentation.PanelFaint).
@@ -129,8 +140,11 @@ func (s *State) DashboardContent(c *ui.Context, design presentation.ClipboardDes
 			})
 			return
 		}
-		ui.Column(c).FillWidth().Grow(1).Gap(float32(2)).Children(func() {
-			for _, entry := range entries {
+		ui.Column(c).FillWidth().Grow(1).Children(func() {
+			for index, entry := range entries {
+				if index > 0 {
+					presentation.RowDivider(c)
+				}
 				s.dashboardRow(c, entry)
 			}
 		})
@@ -141,10 +155,9 @@ func (s *State) dashboardRow(c *ui.Context, entry domain.ClipboardEntry) {
 	c.Key("dash-clip-" + entry.ID)
 	iconBg, iconInk, mark := s.kindTint(entry)
 	row := ui.ButtonBase(c).FillWidth().
-		Padding(float32(5), float32(8)).
-		Radius(presentation.RadiusField).
+		Padding(float32(6), float32(14)).
 		AlignItems(ui.Center).
-		Gap(float32(8)).
+		Gap(float32(9)).
 		Cursor(ui.CursorPointer)
 	justCopied := entry.ID == s.copiedEntry
 	switch {
@@ -155,7 +168,7 @@ func (s *State) dashboardRow(c *ui.Context, entry domain.ClipboardEntry) {
 	case row.Pressed():
 		row = row.Background(presentation.ColorActive)
 	case row.Hovered() || row.Focused():
-		row = row.Background(presentation.ColorMuted)
+		row = row.Background(presentation.ColorHover)
 		if entry.Kind == domain.ClipKindText {
 			iconBg = presentation.ColorSurface
 			iconInk = presentation.ColorText

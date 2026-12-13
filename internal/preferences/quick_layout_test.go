@@ -66,16 +66,21 @@ func TestQuickWindowLayoutDefaultsAndMoves(t *testing.T) {
 		t.Fatalf("default order = %v, want %v", got, want)
 	}
 	layout.MoveBefore(quickBlockBilibili, quickBlockCodex)
-	want := []string{quickBlockPlaytime, quickBlockDeepSeek, quickBlockBilibili, quickBlockCodex, quickBlockGrok, quickBlockAnime}
+	want := []string{quickBlockPlaytime, quickBlockDeepSeek, quickBlockBilibili, quickBlockCodex, quickBlockGrok, quickBlockAnime, quickBlockClipboard}
 	if got := layout.Order(); !slices.Equal(got, want) {
 		t.Errorf("moved order = %v, want %v", got, want)
+	}
+	layout.MoveBefore(quickBlockClipboard, quickBlockDeepSeek)
+	wantMovedClip := []string{quickBlockPlaytime, quickBlockClipboard, quickBlockDeepSeek, quickBlockBilibili, quickBlockCodex, quickBlockGrok, quickBlockAnime}
+	if got := layout.Order(); !slices.Equal(got, wantMovedClip) {
+		t.Errorf("moved clipboard order = %v, want %v", got, wantMovedClip)
 	}
 }
 
 func TestQuickWindowLayoutMoveToEnd(t *testing.T) {
 	layout := NewQuickWindowLayout()
 	layout.MoveToEnd(quickBlockCodex)
-	want := []string{quickBlockPlaytime, quickBlockDeepSeek, quickBlockGrok, quickBlockAnime, quickBlockBilibili, quickBlockCodex}
+	want := []string{quickBlockPlaytime, quickBlockDeepSeek, quickBlockGrok, quickBlockAnime, quickBlockBilibili, quickBlockClipboard, quickBlockCodex}
 	if got := layout.Order(); !slices.Equal(got, want) {
 		t.Errorf("moved order = %v, want %v", got, want)
 	}
@@ -92,7 +97,7 @@ func TestQuickWindowLayoutNormalizesStoredValues(t *testing.T) {
 	if err := layout.Decode(map[string]json.RawMessage{quickLayoutKey: raw}); err != nil {
 		t.Fatalf("Decode failed: %v", err)
 	}
-	want := []string{quickBlockPlaytime, quickBlockCodex, quickBlockDeepSeek, quickBlockGrok, quickBlockAnime, quickBlockBilibili}
+	want := []string{quickBlockPlaytime, quickBlockCodex, quickBlockDeepSeek, quickBlockGrok, quickBlockAnime, quickBlockBilibili, quickBlockClipboard}
 	if got := layout.Order(); !slices.Equal(got, want) {
 		t.Errorf("order = %v, want %v", got, want)
 	}
@@ -107,6 +112,7 @@ func TestQuickWindowLayoutNormalizesStoredValues(t *testing.T) {
 func TestQuickWindowLayoutEncodingRoundTripsVisibility(t *testing.T) {
 	layout := NewQuickWindowLayout()
 	layout.SetVisible(quickBlockBilibili, false)
+	layout.SetVisible(quickBlockClipboard, false)
 	layout.MoveBefore(quickBlockAnime, quickBlockPlaytime)
 	values, err := layout.Encode()
 	if err != nil {
@@ -122,6 +128,9 @@ func TestQuickWindowLayoutEncodingRoundTripsVisibility(t *testing.T) {
 	}
 	if reloaded.Visible(quickBlockBilibili) {
 		t.Error("hidden Bilibili block became visible after round trip")
+	}
+	if reloaded.Visible(quickBlockClipboard) {
+		t.Error("hidden Clipboard block became visible after round trip")
 	}
 	if got, want := reloaded.Order()[0], quickBlockAnime; got != want {
 		t.Errorf("first reordered block = %q, want %q", got, want)

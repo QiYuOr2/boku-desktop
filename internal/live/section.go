@@ -1,6 +1,7 @@
 package live
 
 import (
+	"boku/internal/kit"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -63,7 +64,7 @@ func (s *Section) Current() Settings { return s.current }
 
 func (s *Section) Decode(values map[string]json.RawMessage) error {
 	settings := s.current
-	if err := decode(values, keyEnabled, &settings.Enabled); err != nil {
+	if err := kit.DecodeSectionKey(values, keyEnabled, &settings.Enabled); err != nil {
 		return err
 	}
 	if raw, ok := values[keyInput]; ok {
@@ -73,19 +74,19 @@ func (s *Section) Decode(values map[string]json.RawMessage) error {
 		}
 		settings.Input = input
 	}
-	if err := decode(values, keyASRModel, &settings.ASRModel); err != nil {
+	if err := kit.DecodeSectionKey(values, keyASRModel, &settings.ASRModel); err != nil {
 		return err
 	}
-	if err := decode(values, keyMTModel, &settings.MTModel); err != nil {
+	if err := kit.DecodeSectionKey(values, keyMTModel, &settings.MTModel); err != nil {
 		return err
 	}
-	if err := decode(values, keyASRPath, &settings.ASRPath); err != nil {
+	if err := kit.DecodeSectionKey(values, keyASRPath, &settings.ASRPath); err != nil {
 		return err
 	}
-	if err := decode(values, keyMTPath, &settings.MTPath); err != nil {
+	if err := kit.DecodeSectionKey(values, keyMTPath, &settings.MTPath); err != nil {
 		return err
 	}
-	if err := decode(values, keyOpacity, &settings.Opacity); err != nil {
+	if err := kit.DecodeSectionKey(values, keyOpacity, &settings.Opacity); err != nil {
 		return err
 	}
 	s.current = normalize(settings)
@@ -161,15 +162,4 @@ func normalize(settings Settings) Settings {
 		settings.Opacity = maxOpacity
 	}
 	return settings
-}
-
-func decode(values map[string]json.RawMessage, key string, dest any) error {
-	raw, ok := values[key]
-	if !ok {
-		return nil
-	}
-	if err := json.Unmarshal(raw, dest); err != nil {
-		return fmt.Errorf("%s: %w", key, err)
-	}
-	return nil
 }
