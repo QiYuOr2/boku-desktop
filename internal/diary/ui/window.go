@@ -11,6 +11,12 @@ import (
 // PageView 构建可嵌入统一主窗口的日记双栏视图（不调用 c.Root()）：
 // 左侧日历/搜索/快捷操作栏，右侧时间线/详情/编辑器，灯箱覆盖于当前页容器内。
 func (s *State) PageView(c *ui.Context) {
+	s.PageViewWithCaption(c, nil)
+}
+
+// PageViewWithCaption 在 Windows 自绘标题栏模式下渲染日记双栏：
+// 左侧边栏直接顶齐窗口顶部（避免顶部出现大块空白），窗口控制按钮仅放置在右侧栏顶部的紧凑拖拽区。
+func (s *State) PageViewWithCaption(c *ui.Context, caption func(*ui.Context)) {
 	s.onSearchTick()
 	if s.mode == modeEditor {
 		s.onEditorInputTick()
@@ -51,22 +57,38 @@ func (s *State) PageView(c *ui.Context) {
 	dark := isDarkTheme(c)
 	p := paletteFor(dark)
 
+	hasCaption := caption != nil
 	ui.Box(c).Fill().Background(p.paper).Children(func() {
 		ui.Row(c).Fill().Children(func() {
-			s.sidebarView(c, p)
+			s.sidebarView(c, p, hasCaption)
 			ui.Column(c).FillHeight().Grow(1).Background(p.paper).Children(func() {
-				if s.svc == nil {
-					s.unavailableView(c, p)
-					return
+				if hasCaption {
+					ui.Row(c).
+						FillWidth().
+						Height(36).
+						Shrink(0).
+						Padding(4, 12, 0, 16).
+						AlignItems(ui.Center).
+						DragWindow().
+						Children(func() {
+							ui.Spacer(c)
+							caption(c)
+						})
 				}
-				switch s.mode {
-				case modeDetail:
-					s.detailView(c, p, dark)
-				case modeEditor:
-					s.editorView(c, p, dark)
-				default:
-					s.timelineView(c, p)
-				}
+				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+					if s.svc == nil {
+						s.unavailableView(c, p)
+						return
+					}
+					switch s.mode {
+					case modeDetail:
+						s.detailView(c, p, dark, hasCaption)
+					case modeEditor:
+						s.editorView(c, p, dark, hasCaption)
+					default:
+						s.timelineView(c, p, hasCaption)
+					}
+				})
 			})
 		})
 		if s.lightboxFilename != "" {
@@ -83,8 +105,12 @@ func (s *State) unavailableView(c *ui.Context, p diaryPalette) {
 	})
 }
 
-func (s *State) sidebarView(c *ui.Context, p diaryPalette) {
+func (s *State) sidebarView(c *ui.Context, p diaryPalette, compactTop bool) {
 	today := s.today()
+	topPad := float32(18)
+	if compactTop {
+		topPad = 14
+	}
 	ui.Column(c).
 		Width(296).
 		FillHeight().
@@ -92,11 +118,15 @@ func (s *State) sidebarView(c *ui.Context, p diaryPalette) {
 		Background(p.sidebar).
 		BorderWidth(0, 1, 0, 0).
 		BorderColor(p.rule).
-		Padding(18, 16, 14, 16).
+		Padding(topPad, 16, 14, 16).
 		Gap(14).
 		Children(func() {
 			// 顶部：今天 + 极简图标动作（同步 / 设置）。
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
+			headerRow := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4)
+			if compactTop {
+				headerRow = headerRow.DragWindow()
+			}
+			headerRow.Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, "日记").FontSize(18).FontWeight(600).TextColor(p.ink).SingleLine()
 					ui.Text(c, today.DisplayMonthDay()).FontSize(11.5).TextColor(p.secondary).SingleLine()
@@ -340,14 +370,20 @@ func (s *State) syncFooterView(c *ui.Context, p diaryPalette) {
 		})
 }
 
-func (s *State) timelineView(c *ui.Context, p diaryPalette) {
+func (s *State) timelineView(c *ui.Context, p diaryPalette, compactTop bool) {
 	today := s.today()
+	filterTop := float32(14)
+	listTop := float32(24)
+	if compactTop {
+		filterTop = 6
+		listTop = 8
+	}
 	ui.Column(c).Fill().Children(func() {
 		// 顶部筛选条（仅在按天筛选或搜索时显示）。
 		query := strings.TrimSpace(s.searchQuery)
 		if s.filterByDate || query != "" {
 			ui.Row(c).FillWidth().Shrink(0).
-				Padding(14, 28, 12, 28).
+				Padding(filterTop, 28, 12, 28).
 				BorderWidth(0, 0, 1, 0).
 				BorderColor(p.rule).
 				AlignItems(ui.Center).
@@ -378,7 +414,7 @@ func (s *State) timelineView(c *ui.Context, p diaryPalette) {
 		}
 		c.Key(scrollKey)
 		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(24, 28, 32, 28).Gap(20).Children(func() {
+			ui.Column(c).FillWidth().Padding(listTop, 28, 32, 28).Gap(20).Children(func() {
 				if s.loadErr != nil {
 					presentation.Notice(c, presentation.NoteWarning, "无法读取日记，原数据库未被覆盖。")
 					return

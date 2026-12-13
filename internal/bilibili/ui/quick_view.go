@@ -78,7 +78,7 @@ func (s *ViewModel) renderHeader(c *ui.Context, uidCount, itemCount int, loading
 	_ = err
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(float32(7)).Children(func() {
-			ui.Icon(c, s.design.Mark).Size(float32(14), float32(14)).Shrink(0).TextColor(presentation.BilibiliAccent.Ink)
+			s.design.QuickTile(c, s.design.Mark, presentation.BilibiliAccent.Tile, presentation.BilibiliAccent.TileInk)
 			ui.Text(c, "B站 UP").FontSize(s.design.SizeQuickName).FontWeight(600).TextColor(s.design.PanelInk).SingleLine()
 		})
 		ui.Spacer(c)

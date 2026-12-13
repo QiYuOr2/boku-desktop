@@ -38,12 +38,12 @@ const (
 	IconBoxSize   = 24.0
 	IconGlyphSize = 18.0
 
-	// 快捷窗口的区块按视觉稿绘制：内边距 11×13，头部 22×22 (r=6) 厂商图标。
+	// 快捷窗口的区块按视觉稿绘制：内边距 11×13，头部统一 20×20 (r=6) 图标磁贴。
 	QuickEdge     = 13.0
 	QuickTop      = 11.0
 	QuickBottom   = 11.0
-	QuickTileSize = 22.0
-	QuickMarkSize = 13.0
+	QuickTileSize = 20.0
+	QuickMarkSize = 12.0
 	// 及其字号：13 点名、11 点时间与标签、26 点看板主数字、17 点浮窗紧凑数字、10 点微标签。
 	SizeQuickName   = 13.0
 	SizeQuickFine   = 11.0

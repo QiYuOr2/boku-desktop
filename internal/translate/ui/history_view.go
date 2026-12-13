@@ -332,14 +332,15 @@ func (s *State) translationHistoryCard(c *ui.Context, entry translate.HistoryEnt
 				Wrap()
 		})
 
-		// 页脚：与翻译浮窗同款的极简单行底条（语言方向/引擎/时间 + 悬停操作）。
+		// 页脚：固定 36px 高度避免悬停切换操作按钮时卡片高度抖动。
 		ui.Row(c).
 			FillWidth().
+			Height(float32(36)).
 			Background(presentation.ColorCardFoot).
 			Radius(0, 0, footRadius, footRadius).
 			BorderWidth(1, 0, 0, 0).
 			BorderColor(presentation.ColorHairline).
-			Padding(float32(8), float32(16)).
+			Padding(0, float32(12), 0, float32(16)).
 			AlignItems(ui.Center).
 			Gap(float32(8)).
 			Children(func() {
@@ -351,26 +352,27 @@ func (s *State) translationHistoryCard(c *ui.Context, entry translate.HistoryEnt
 					MinWidth(0)
 
 				if hot {
-					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(10)).Children(func() {
-						srcLabel, srcColor := "原文", presentation.ColorTextMuted
+					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(4)).Children(func() {
+						srcLabel := "原文"
 						if copiedSrc {
-							srcLabel, srcColor = "已复制", presentation.ColorBrand
+							srcLabel = "已复制"
 						}
-						if presentation.TextAction(c, srcLabel, srcColor).Clicked() {
+						if historyCardChipBtn(c, s.copyMark, srcLabel, "复制原文", copiedSrc, false, false).Clicked() {
 							s.copyHistoryText(srcKey, entry.SourceText, false)
 						}
-						dstLabel, dstColor := "译文", presentation.ColorTextMuted
+						dstLabel := "译文"
 						if copiedDst {
-							dstLabel, dstColor = "已复制", presentation.ColorBrand
+							dstLabel = "已复制"
 						}
-						if presentation.TextAction(c, dstLabel, dstColor).Clicked() {
+						if historyCardChipBtn(c, s.copyMark, dstLabel, "复制译文", copiedDst, false, false).Clicked() {
 							s.copyHistoryText(dstKey, entry.TranslatedText, false)
 						}
+						confirmDel := s.historyConfirmDel == entry.ID
 						delLabel := "删除"
-						if s.historyConfirmDel == entry.ID {
+						if confirmDel {
 							delLabel = "确认删除"
 						}
-						if presentation.TextAction(c, delLabel, presentation.ColorDanger).Clicked() {
+						if historyCardChipBtn(c, nil, delLabel, delLabel, false, true, confirmDel).Clicked() {
 							s.deleteTranslationHistory(entry.ID)
 						}
 					})
@@ -754,7 +756,8 @@ func (s *State) qrHistoryCard(c *ui.Context, entry translate.QREntry) {
 			iconBg = presentation.ColorBrandTintStrong
 			iconInk = presentation.ColorBrand
 		}
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+		// 固定 24px 高度与悬停按钮等高，避免悬停时卡片高度抖动。
+		ui.Row(c).FillWidth().Height(float32(24)).AlignItems(ui.Center).Gap(float32(6)).Children(func() {
 			if mark != nil {
 				ui.Box(c).Size(float32(20), float32(20)).Shrink(0).Radius(float32(6)).Background(iconBg).Center().Children(func() {
 					ui.Icon(c, mark).Size(float32(12), float32(12)).TextColor(iconInk)
@@ -768,24 +771,25 @@ func (s *State) qrHistoryCard(c *ui.Context, entry translate.QREntry) {
 				Shrink(0)
 			ui.Spacer(c)
 			if hot {
-				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(10)).Children(func() {
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(4)).Children(func() {
 					if info.isURL {
-						if presentation.TextAction(c, "打开", presentation.ColorBrand).Clicked() {
+						if historyCardChipBtn(c, nil, "打开", "在浏览器中打开", true, false, false).Clicked() {
 							c.OpenURL(strings.TrimSpace(entry.Text))
 						}
 					}
-					copyLabel, copyColor := "复制", presentation.ColorTextMuted
+					copyLabel := "复制"
 					if copied {
-						copyLabel, copyColor = "已复制", presentation.ColorBrand
+						copyLabel = "已复制"
 					}
-					if presentation.TextAction(c, copyLabel, copyColor).Clicked() {
+					if historyCardChipBtn(c, s.copyMark, copyLabel, "复制内容", copied, false, false).Clicked() {
 						s.copyHistoryText(entry.ID, entry.Text, true)
 					}
+					confirmDel := s.qrConfirmDel == entry.ID
 					delLabel := "删除"
-					if s.qrConfirmDel == entry.ID {
+					if confirmDel {
 						delLabel = "确认删除"
 					}
-					if presentation.TextAction(c, delLabel, presentation.ColorDanger).Clicked() {
+					if historyCardChipBtn(c, nil, delLabel, delLabel, false, true, confirmDel).Clicked() {
 						s.deleteQRHistory(entry.ID)
 					}
 				})
@@ -1052,4 +1056,78 @@ func formatHistoryTime(at time.Time) string {
 func isHTTPURL(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	return strings.HasPrefix(trimmed, "https://") || strings.HasPrefix(trimmed, "http://")
+}
+
+// historyCardChipBtn 绘制历史卡片页脚的固定高度（24px）胶囊动作按钮：
+// 复制类动作带图标与轻描边，语义自解释；删除动作默认克制弱化，悬停或二次确认时转红。
+func historyCardChipBtn(c *ui.Context, mark *ui.SVG, label, tooltip string, accent, danger, confirm bool) ui.Element {
+	b := ui.ButtonBase(c).
+		Label(label).
+		Tooltip(tooltip).
+		Height(float32(24)).
+		Padding(0, float32(7)).
+		Radius(float32(6)).
+		Cursor(ui.CursorPointer)
+
+	var (
+		bg     ui.Color
+		border ui.Color
+		ink    ui.Color
+	)
+	switch {
+	case danger:
+		ink = presentation.ColorTextFaint
+		bg = ui.Transparent
+		border = ui.Transparent
+		if confirm {
+			ink = presentation.ColorDanger
+			bg = presentation.ColorDanger.Alpha(0.12)
+			border = presentation.ColorDanger.Alpha(0.35)
+		} else if b.Pressed() {
+			ink = presentation.ColorDanger
+			bg = presentation.ColorDanger.Alpha(0.16)
+		} else if b.Hovered() || b.Focused() {
+			ink = presentation.ColorDanger
+			bg = presentation.ColorDanger.Alpha(0.10)
+		}
+	case accent:
+		ink = presentation.ColorBrand
+		bg = presentation.ColorBrandTint
+		border = presentation.ColorBrand.Alpha(0.30)
+		if b.Pressed() {
+			bg = presentation.ColorBrandTintStrong
+		} else if b.Hovered() || b.Focused() {
+			bg = presentation.ColorBrandTintStrong
+		}
+	default:
+		ink = presentation.ColorTextMuted
+		bg = presentation.ColorSurface
+		border = presentation.ColorBorder
+		if b.Pressed() {
+			ink = presentation.ColorText
+			bg = presentation.ColorActive
+		} else if b.Hovered() || b.Focused() {
+			ink = presentation.ColorText
+			bg = presentation.ColorHover
+		}
+	}
+
+	b = b.Background(bg)
+	if border != ui.Transparent {
+		b = b.Border(1, border)
+	}
+	b.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(float32(4)).Children(func() {
+			if mark != nil {
+				ui.Icon(c, mark).Size(float32(11), float32(11)).TextColor(ink).Shrink(0)
+			}
+			ui.Text(c, label).
+				FontSize(presentation.SizeFine).
+				FontWeight(500).
+				TextColor(ink).
+				SingleLine().
+				Shrink(0)
+		})
+	})
+	return b
 }

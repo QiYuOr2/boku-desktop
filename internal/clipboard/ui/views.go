@@ -31,7 +31,7 @@ func (s *State) QuickView(c *ui.Context, design presentation.ClipboardDesign) {
 		AlignItems(ui.Center).
 		Gap(float32(8)).
 		Children(func() {
-			ui.Icon(c, s.design.Mark).Size(float32(14), float32(14)).Shrink(0).TextColor(s.design.PanelFaint)
+			s.design.QuickTile(c, s.design.Mark, presentation.ColorMuted, presentation.ColorTextMuted)
 			ui.Text(c, content.Display).FontSize(float32(11.5)).Font("monospace").TextColor(s.design.PanelBody).SingleLine().Grow(1).MinWidth(0)
 			btn := ui.ButtonBase(c).Label("历史").
 				Padding(float32(2), float32(8)).
@@ -98,7 +98,7 @@ func (s *State) DashboardContent(c *ui.Context, design presentation.ClipboardDes
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).FillWidth().Padding(float32(10), float32(14)).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(float32(7)).Children(func() {
-				ui.Icon(c, design.Mark).Size(float32(14), float32(14)).Shrink(0).TextColor(presentation.ColorTextMuted)
+				design.QuickTile(c, design.Mark, presentation.ColorMuted, presentation.ColorTextMuted)
 				ui.Text(c, "剪贴板").
 					FontSize(presentation.SizeQuickName).
 					FontWeight(600).
