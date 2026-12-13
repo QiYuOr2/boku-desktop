@@ -328,12 +328,12 @@ func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now ti
 				for i, day := range days {
 					d := day
 					c.Key(fmt.Sprintf("dash-week-%d", i))
-					fill := presentation.PanelLine
-					height := float32(3)
+					fill := presentation.PlayBarEmpty
+					height := float32(4)
 					if d.Seconds > 0 {
-						fill = presentation.PlayHeat2
+						fill = presentation.PlayBar
 						height = dashBarHeight(d.Seconds, tallest, m.weekBarMax)
-						if d.Day.Equal(today) {
+						if d.Day.Equal(today) || (tallest > 0 && d.Seconds == tallest) {
 							fill = presentation.ColorBrand
 						}
 					}

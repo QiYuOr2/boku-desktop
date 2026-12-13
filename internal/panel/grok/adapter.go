@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
 	"boku/internal/domain"
+	"boku/internal/kit"
 )
 
 const usagePeriodPrefix = "USAGE_PERIOD_TYPE_"
@@ -72,13 +72,19 @@ func (a *Adapter) Normalize(result domain.FetchResult, panel domain.Panel) (doma
 	if err := onDemand(payload.Config, values); err != nil {
 		return domain.Snapshot{}, badResponse(result, "%v", err)
 	}
-	observations, err := observations(panel, values, result.FetchedAt)
+	observations, err := kit.BuildObservations(kit.ObservationSpec{
+		RequestedKeys:        panel.MetricKeys,
+		AllMetrics:           Metrics(),
+		OptionalKeys:         OptionalMetricKeys(),
+		Lookup:               Metric,
+		FilterEmptyToPresent: true,
+	}, values, result.FetchedAt)
 	if err != nil {
 		return domain.Snapshot{}, badResponse(result, "%v", err)
 	}
 	snapshot := domain.Snapshot{
 		PanelID:      panel.ID,
-		ProviderID:   providerIDOf(result),
+		ProviderID:   kit.ProviderIDOf(result, ProviderID),
 		ObservedAt:   result.FetchedAt,
 		Status:       domain.StatusOK,
 		Observations: observations,
@@ -143,54 +149,8 @@ func resetSeconds(raw string, fetchedAt time.Time) (int64, bool) {
 	return seconds, true
 }
 
-func observations(panel domain.Panel, values map[string]domain.Value, observedAt time.Time) ([]domain.Observation, error) {
-	keys := append([]string(nil), panel.MetricKeys...)
-	if len(keys) == 0 {
-		for _, metric := range Metrics() {
-			if _, ok := values[metric.Key]; ok {
-				keys = append(keys, metric.Key)
-			}
-		}
-	} else {
-		for _, key := range OptionalMetricKeys() {
-			if _, ok := values[key]; ok && !slices.Contains(keys, key) {
-				keys = append(keys, key)
-			}
-		}
-	}
-	built := make([]domain.Observation, 0, len(keys))
-	for _, key := range keys {
-		metric, ok := Metric(key)
-		if !ok {
-			return nil, fmt.Errorf("the panel asks for metric %q, which this provider does not report", key)
-		}
-		value, ok := values[key]
-		if !ok {
-			return nil, fmt.Errorf("the response has no value for metric %q", key)
-		}
-		if !value.Matches(metric.ValueType) {
-			return nil, fmt.Errorf("metric %q is not the %s this response carries", key, metric.ValueType)
-		}
-		built = append(built, domain.Observation{MetricKey: key, Value: value, ObservedAt: observedAt})
-	}
-	return built, nil
-}
-
-func providerIDOf(result domain.FetchResult) string {
-	if result.ProviderID != "" {
-		return result.ProviderID
-	}
-	return ProviderID
-}
-
 func badResponse(result domain.FetchResult, format string, args ...any) error {
-	return &domain.BadResponseError{
-		ProviderID: providerIDOf(result),
-		Endpoint:   result.Endpoint,
-		HTTPStatus: result.HTTPStatus,
-		Reason:     fmt.Sprintf(format, args...),
-		Snippet:    domain.Snippet(result.Payload),
-	}
+	return kit.BadResponse(result, ProviderID, format, args...)
 }
 
 var _ domain.Adapter = (*Adapter)(nil)

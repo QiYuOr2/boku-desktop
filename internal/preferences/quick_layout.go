@@ -14,11 +14,12 @@ const (
 	quickBlockGrok         = "grok"
 	quickBlockBilibili     = "bilibili"
 	quickBlockAnime        = "anime"
+	quickBlockClipboard    = "clipboard"
 	quickLayoutKey         = "quickWindowLayout"
 	quickLayoutSectionName = "quick-window-layout"
 )
 
-var defaultQuickBlockOrder = []string{quickBlockPlaytime, quickBlockDeepSeek, quickBlockCodex, quickBlockGrok, quickBlockAnime, quickBlockBilibili}
+var defaultQuickBlockOrder = []string{quickBlockPlaytime, quickBlockDeepSeek, quickBlockCodex, quickBlockGrok, quickBlockAnime, quickBlockBilibili, quickBlockClipboard}
 
 type QuickWindowLayout struct {
 	order  []string

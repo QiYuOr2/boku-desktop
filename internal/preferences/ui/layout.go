@@ -164,13 +164,16 @@ func (s *LayoutState) entries() []quickLayoutEntry {
 			mark.Tile, mark.Ink = presentation.CodexTile, presentation.CodexInk
 		case "anime":
 			title, subtitle = "动画更新", "Bangumi 今日放送"
-			mark.Tile, mark.Ink = presentation.AnimeAccent.Tile, presentation.AnimeAccent.TileInk
+			mark.Tile, mark.Ink = presentation.AnimeAccent.Tint, presentation.AnimeAccent.Ink
 		case "bilibili":
 			title, subtitle = "B站 UP 监听", "关注主播动态 / 开播"
-			mark.Tile, mark.Ink = presentation.BilibiliAccent.Tile, presentation.BilibiliAccent.TileInk
+			mark.Tile, mark.Ink = presentation.BilibiliAccent.Tint, presentation.BilibiliAccent.Ink
 		case "playtime":
 			title, subtitle = "游戏时长", "本机 Steam 会话"
 			mark.Tile, mark.Ink = presentation.SteamTile, presentation.SteamInk
+		case "clipboard":
+			title, subtitle = "剪贴板", "最近一条剪贴板预览"
+			mark.Tile, mark.Ink = presentation.ColorMuted, presentation.ColorTextMuted
 		}
 		entries = append(entries, quickLayoutEntry{id: id, title: title, subtitle: subtitle, mark: mark})
 	}

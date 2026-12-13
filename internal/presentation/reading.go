@@ -25,3 +25,13 @@ type ReadingDesign struct {
 	PanelInk, PanelFaint, PanelField, PanelLine, ColorOnMark, ColorTextMuted, ColorTextBody ui.Color
 	Mark, Chevron                                                                           *ui.SVG
 }
+
+// QuickCardSection renders the standard flyout white-card layout:
+// a 10x14 padded header, a full-bleed 1px row divider, and the body rows below.
+func QuickCardSection(c *ui.Context, header, body func()) {
+	ui.Column(c).FillWidth().Children(func() {
+		ui.Box(c).FillWidth().Padding(float32(10), float32(14)).Children(header)
+		RowDivider(c)
+		body()
+	})
+}

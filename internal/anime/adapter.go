@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"boku/internal/domain"
+	"boku/internal/kit"
 )
 
 type collectionPage struct {
@@ -54,11 +55,12 @@ func releases(subjectID int64, subjectName, coverURL string, payload []byte, sta
 		if ep.ID <= 0 || ep.Type != 0 {
 			continue
 		}
-		date, err := time.ParseInLocation(time.DateOnly, strings.TrimSpace(ep.AirDate), start.Location())
+		rawDate := strings.TrimSpace(ep.AirDate)
+		if isIncompleteAirDate(rawDate) {
+			continue
+		}
+		date, err := time.ParseInLocation(time.DateOnly, rawDate, start.Location())
 		if err != nil {
-			if strings.TrimSpace(ep.AirDate) == "" {
-				continue
-			}
 			return nil, bad("episode airdate is invalid", payload)
 		}
 		// 厂商只给出日历日期，按上海日历日处理；不要臆造并不存在的播出时刻。
@@ -102,4 +104,29 @@ func subjectName(c collectionPage, subjectID int64) string {
 }
 func bad(reason string, payload []byte) error {
 	return &domain.BadResponseError{ProviderID: "bangumi", Reason: reason, Snippet: domain.Snippet(payload)}
+}
+
+// isIncompleteAirDate 识别 Bangumi 未定档剧集常见的空值、仅年份/年月（如 "2099"、"2026-12"）
+// 或零占位日期（如 "0000-00-00"、"2026-12-00"）。真正的脏数据仍交给日期解析拒绝。
+func isIncompleteAirDate(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	parts := strings.Split(raw, "-")
+	switch len(parts) {
+	case 1:
+		return kit.IsDigitsN(parts[0], 4)
+	case 2:
+		return kit.IsDigitsN(parts[0], 4) && kit.IsDigitsN(parts[1], 2) && parts[1] <= "12"
+	case 3:
+		if !kit.IsDigitsN(parts[0], 4) || !kit.IsDigitsN(parts[1], 2) || !kit.IsDigitsN(parts[2], 2) {
+			return false
+		}
+		if parts[1] > "12" || parts[2] > "31" {
+			return false
+		}
+		return parts[0] == "0000" || parts[1] == "00" || parts[2] == "00"
+	default:
+		return false
+	}
 }

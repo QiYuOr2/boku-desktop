@@ -12,10 +12,8 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"log/slog"
 	"os"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -150,6 +148,26 @@ type BilibiliService interface {
 }
 
 // State 是整个表现层状态，仅在主线程读写。
+type dashboardState struct {
+	dashboardEditing    bool
+	dashboardDraggingID string
+	dashboardGridWidth  float32
+	dashboardStatus     string
+	dashboardScrolls    map[string]*dashboardCardScroll
+}
+
+type settingsNavState struct {
+	settingsScroll     ui.ScrollState
+	settingsTab        settingsTabKind
+	settingsSection    settingsSectionKind
+	settingsReveal     *settingsSectionKind
+	settingsAiming     bool
+	settingsAimAt      settingsSectionKind
+	settingsInstant    bool
+	settingsWaitLayout bool
+	settingsRoom       float32
+}
+
 type State struct {
 	app                  *mygo.Application
 	panelService         *panel.Panels
@@ -170,7 +188,6 @@ type State struct {
 	flashUI              *flashui.State
 	diaryUI              *diaryui.State
 	liveUI               *liveui.State
-	liveMark             *ui.SVG
 	version              string
 	quit                 func()
 	appearance           *Appearance
@@ -182,63 +199,27 @@ type State struct {
 	quickWindowLayout    *preferences.QuickWindowLayout
 	dashboardLayout      *preferences.DashboardLayout
 	dashboardLayoutStore preferences.LayoutStore
-	dashboardEditing     bool
-	dashboardDraggingID  string
-	dashboardGridWidth   float32
-	dashboardStatus      string
-	dashboardScrolls     map[string]*dashboardCardScroll
-	layoutMark           *ui.SVG
-	slidersMark          *ui.SVG
-	gripMark             *ui.SVG
-	eyeOffMark           *ui.SVG
-	updates              UpdateService
-	notifier             desktopNotifier
-	updateUI             *updateui.State
-	dark                 bool
-	systemDark           bool
-	trayIcon             []byte
-	deepseekMark         *ui.SVG
-	gaugeMark            *ui.SVG
-	tvMark               *ui.SVG
-	bilibiliMark         *ui.SVG
-	chevronRightMark     *ui.SVG
-	clipboardMark        *ui.SVG
-	refreshMark          *ui.SVG
-	historyText          *ui.SVG
-	historyImage         *ui.SVG
-	historyLink          *ui.SVG
-	historyCode          *ui.SVG
-	settingsMark         *ui.SVG
-	quitMark             *ui.SVG
-	diaryMark            *ui.SVG
-	flashMark            *ui.SVG
-	screenshotMark       *ui.SVG
-	qrMark               *ui.SVG
-	copyMark             *ui.SVG
-	pinMark              *ui.SVG
-	closeMark            *ui.SVG
-	translationMark      *ui.SVG
-	keyMark              *ui.SVG
-	infoMark             *ui.SVG
-	tray                 *mygo.Tray
-	panel                *mygo.Window
-	panelPopover         bool
-	panelInjectedDark    bool
-	mainWindow           *mygo.Window
-	mainPage             presentation.PageTarget
-	flashCapture         *mygo.Window
-	ownServices          func() error
-	panelStatus          string
-	settingsScroll       ui.ScrollState
-	settingsSection      settingsSectionKind
-	settingsReveal       *settingsSectionKind
-	settingsAiming       bool
-	settingsAimAt        settingsSectionKind
-	settingsInstant      bool
-	settingsWaitLayout   bool
-	settingsRoom         float32
-	dataDir              string
-	dataDirLoaded        bool
+	dashboardState
+	updates    UpdateService
+	notifier   desktopNotifier
+	updateUI   *updateui.State
+	dark       bool
+	systemDark bool
+	trayIcon   []byte
+	appIcon    *ui.Bitmap
+	appIcons
+	tray              *mygo.Tray
+	panel             *mygo.Window
+	panelPopover      bool
+	panelInjectedDark bool
+	mainWindow        *mygo.Window
+	mainPage          presentation.PageTarget
+	flashCapture      *mygo.Window
+	ownServices       func() error
+	panelStatus       string
+	settingsNavState
+	dataDir       string
+	dataDirLoaded bool
 }
 
 // RegionCapture 是 App 自有选区选择器背后的窄平台边界。
@@ -266,156 +247,15 @@ func New(app *mygo.Application, deps Deps) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
-	// 快捷窗口的块带着各自提供者的标记，仓库里的这些标记在这里一并解析。
-	deepseekMark, err := ui.ParseSVG(assets.DeepSeek())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the DeepSeek mark: %w", err)
+	var appIcon *ui.Bitmap
+	if iconBytes, err := assets.Icon(48); err == nil {
+		if bmp, err := ui.DecodeBitmap(iconBytes); err == nil {
+			appIcon = bmp
+		}
 	}
-	gaugeMark, err := ui.ParseSVG(assets.Gauge())
+	icons, err := loadAppIcons()
 	if err != nil {
-		return nil, fmt.Errorf("app: parse the placeholder mark: %w", err)
-	}
-	codexMark, err := ui.ParseSVG(assets.Codex())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the Codex mark: %w", err)
-	}
-	grokMark, err := ui.ParseSVG(assets.Grok())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the Grok mark: %w", err)
-	}
-	tvMark, err := ui.ParseSVG(assets.TV())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the TV mark: %w", err)
-	}
-	bilibiliMark, err := ui.ParseSVG(assets.TVBilibili())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the Bilibili mark: %w", err)
-	}
-	chevronRightMark, err := ui.ParseSVG(assets.ChevronRight())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the chevron-right mark: %w", err)
-	}
-	clipMark, err := ui.ParseSVG(assets.Clipboard())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the clipboard mark: %w", err)
-	}
-	refreshMark, err := ui.ParseSVG(assets.Refresh())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the refresh mark: %w", err)
-	}
-	historyText, err := ui.ParseSVG(assets.HistoryText())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the history text mark: %w", err)
-	}
-	historyImage, err := ui.ParseSVG(assets.HistoryImage())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the history image mark: %w", err)
-	}
-	historyLink, err := ui.ParseSVG(assets.HistoryLink())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the history link mark: %w", err)
-	}
-	historyCode, err := ui.ParseSVG(assets.HistoryCode())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the history code mark: %w", err)
-	}
-	settingsMark, err := ui.ParseSVG(assets.Settings())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the settings mark: %w", err)
-	}
-	diaryMark, err := ui.ParseSVG(assets.Diary())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the diary mark: %w", err)
-	}
-	flashMark, err := ui.ParseSVG(assets.Lightbulb())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the flash mark: %w", err)
-	}
-	quitMark, err := ui.ParseSVG(assets.Quit())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the quit mark: %w", err)
-	}
-	screenshotMark, err := ui.ParseSVG(assets.Screenshot())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the screenshot mark: %w", err)
-	}
-	qrMark, err := ui.ParseSVG(assets.QR())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the QR mark: %w", err)
-	}
-	copyMark, err := ui.ParseSVG(assets.Copy())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the copy mark: %w", err)
-	}
-	pinMark, err := ui.ParseSVG(assets.Pin())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the pin mark: %w", err)
-	}
-	closeMark, err := ui.ParseSVG(assets.Close())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the close mark: %w", err)
-	}
-	commandMark, err := ui.ParseSVG(assets.Command())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the command mark: %w", err)
-	}
-	returnMark, err := ui.ParseSVG(assets.Return())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the return mark: %w", err)
-	}
-	// 翻译区的标记是应用自己的绘图，不是品牌标记：它作为 Boku 设置中一个区块的标题，而非代表某项服务。
-	translationMark, err := ui.ParseSVG(assets.Translate())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the translation mark: %w", err)
-	}
-	liveMark, err := ui.ParseSVG(assets.Live())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the live translation mark: %w", err)
-	}
-	// 侧边栏要到达每个区块，包括两个原本没有自己标记的：密钥区和关于框。
-	keyMark, err := ui.ParseSVG(assets.Key())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the key mark: %w", err)
-	}
-	infoMark, err := ui.ParseSVG(assets.Info())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the info mark: %w", err)
-	}
-	layoutMark, err := ui.ParseSVG(assets.Layout())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the layout mark: %w", err)
-	}
-	slidersMark, err := ui.ParseSVG(assets.Sliders())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the sliders mark: %w", err)
-	}
-	eyeMark, err := ui.ParseSVG(assets.Eye())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the eye mark: %w", err)
-	}
-	eyeOffMark, err := ui.ParseSVG(assets.EyeOff())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the hidden eye mark: %w", err)
-	}
-	gripMark, err := ui.ParseSVG(assets.Grip())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the drag mark: %w", err)
-	}
-	steamMark, err := ui.ParseSVG(assets.Steam())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the playtime mark: %w", err)
-	}
-	dualSenseMark, err := ui.ParseSVG(assets.DualSense())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the DualSense mark: %w", err)
-	}
-	switchProMark, err := ui.ParseSVG(assets.SwitchPro())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the Switch Pro mark: %w", err)
-	}
-	xboxMark, err := ui.ParseSVG(assets.Xbox())
-	if err != nil {
-		return nil, fmt.Errorf("app: parse the Xbox mark: %w", err)
+		return nil, err
 	}
 	quickLayout := deps.QuickWindowLayout
 	if quickLayout == nil {
@@ -448,108 +288,107 @@ func New(app *mygo.Application, deps Deps) (*State, error) {
 		notifier:             mygoNotifier{},
 		dark:                 appearance.Dark(false),
 		trayIcon:             trayIcon,
-		deepseekMark:         deepseekMark,
-		gaugeMark:            gaugeMark,
-		tvMark:               tvMark,
-		bilibiliMark:         bilibiliMark,
-		chevronRightMark:     chevronRightMark,
-		clipboardMark:        clipMark,
-		refreshMark:          refreshMark,
-		historyText:          historyText,
-		historyImage:         historyImage,
-		historyLink:          historyLink,
-		historyCode:          historyCode,
-		settingsMark:         settingsMark,
-		quitMark:             quitMark,
-		diaryMark:            diaryMark,
-		flashMark:            flashMark,
-		screenshotMark:       screenshotMark,
-		qrMark:               qrMark,
-		copyMark:             copyMark,
-		pinMark:              pinMark,
-		closeMark:            closeMark,
-		translationMark:      translationMark,
-		liveMark:             liveMark,
-		keyMark:              keyMark,
-		infoMark:             infoMark,
-		layoutMark:           layoutMark,
-		slidersMark:          slidersMark,
-		gripMark:             gripMark,
-		eyeOffMark:           eyeOffMark,
+		appIcon:              appIcon,
+		appIcons:             icons,
 		quickWindowLayout:    quickLayout,
 		dashboardLayout:      dashboardLayout,
 		dashboardLayoutStore: deps.DashboardLayoutStore,
 	}
+	state.initFeatureUIs(deps)
+	return state, nil
+}
+
+func (s *State) initFeatureUIs(deps Deps) {
 	// 更新服务在 State 之前构建，因此在这里一次性安装它的变更监听器，在任何人索要检查之前：
 	// 没有监听器的服务是一行永远不会重绘的行。
 	var connections credentialui.Connections
 	if deps.Translate != nil {
 		connections = deps.Translate
 	}
-	state.credentialUI = credentialui.New(connections, deps.Secrets, state.featureHost(), func() error {
-		if state.ownServices != nil {
-			return state.ownServices()
+	s.credentialUI = credentialui.New(connections, deps.Secrets, s.featureHost(), func() error {
+		if s.ownServices != nil {
+			return s.ownServices()
 		}
 		return nil
-	}, func() { state.refreshAsync(true) }, keyMark)
-	state.translationUI = translateui.New(translateui.Config{Service: deps.Translate, QRHistory: deps.QRHistory, Clipboard: deps.Clipboard, Screenshot: deps.Screenshot, RegionCapture: deps.RegionCapture, Shortcuts: deps.Shortcuts, Host: state.featureHost(), Dark: func() bool { return state.dark }, Notifier: state.notifier, ConnectionsBusy: func() bool { return state.credentialUI.Form.Busy != "" }, CopyMark: copyMark, PinMark: pinMark, CloseMark: closeMark, ScreenshotMark: screenshotMark, TranslationMark: translationMark})
-	state.panelUI = panelui.New(deps.Panels, state.featureHost(), state.openSettings, deepseekMark, codexMark, grokMark, gaugeMark, refreshMark)
-	state.preferencesUI = preferencesui.New(deps.Autostart, state.featureHost())
-	state.layoutUI = preferencesui.NewLayout(quickLayout, deps.QuickWindowLayoutStore, state.featureHost(), layoutMark, eyeMark, eyeOffMark, gripMark, map[string]presentation.PanelMark{
-		"deepseek": state.panelUI.ProviderMark("deepseek"),
-		"codex":    state.panelUI.ProviderMark("codex"),
-		"grok":     state.panelUI.ProviderMark("grok"),
-		"anime":    {SVG: tvMark},
-		"bilibili": {SVG: bilibiliMark},
-		"playtime": {SVG: steamMark},
+	}, func() { s.refreshAsync(true) }, s.keyMark)
+	s.translationUI = translateui.New(translateui.Config{
+		Service:         deps.Translate,
+		QRHistory:       deps.QRHistory,
+		Clipboard:       deps.Clipboard,
+		Screenshot:      deps.Screenshot,
+		RegionCapture:   deps.RegionCapture,
+		Shortcuts:       deps.Shortcuts,
+		Host:            s.featureHost(),
+		Dark:            func() bool { return s.dark },
+		Notifier:        s.notifier,
+		ConnectionsBusy: func() bool { return s.credentialUI.Form.Busy != "" },
+		CopyMark:        s.copyMark,
+		PinMark:         s.pinMark,
+		CloseMark:       s.closeMark,
+		ScreenshotMark:  s.screenshotMark,
+		TranslationMark: s.translationMark,
 	})
-	state.layoutUI.SetOffer(func(id string) bool {
-		if id != "playtime" {
+	s.panelUI = panelui.New(deps.Panels, s.featureHost(), s.openSettings, s.deepseekMark, s.codexMark, s.grokMark, s.gaugeMark, s.refreshMark)
+	s.preferencesUI = preferencesui.New(deps.Autostart, s.featureHost())
+	s.layoutUI = preferencesui.NewLayout(s.quickWindowLayout, deps.QuickWindowLayoutStore, s.featureHost(), s.layoutMark, s.eyeMark, s.eyeOffMark, s.gripMark, map[string]presentation.PanelMark{
+		"deepseek":  s.panelUI.ProviderMark("deepseek"),
+		"codex":     s.panelUI.ProviderMark("codex"),
+		"grok":      s.panelUI.ProviderMark("grok"),
+		"anime":     {SVG: s.tvMark},
+		"bilibili":  {SVG: s.bilibiliMark},
+		"playtime":  {SVG: s.steamMark},
+		"clipboard": {SVG: s.clipboardMark},
+	})
+	s.layoutUI.SetOffer(func(id string) bool {
+		switch id {
+		case "playtime":
+			return s.playtime != nil && s.playtime.Available()
+		case "clipboard":
+			return s.clipboard != nil
+		default:
 			return true
 		}
-		return state.playtime != nil && state.playtime.Available()
 	})
-	state.clipboardUI = clipboardui.New(deps.Clipboard, state.featureHost(), state.openHistory)
+	s.clipboardUI = clipboardui.New(deps.Clipboard, s.featureHost(), s.openHistory)
 	if deps.Flash != nil {
-		state.flashUI = flashui.New(flashui.Config{
+		s.flashUI = flashui.New(flashui.Config{
 			Service:     deps.Flash,
-			Host:        state.featureHost(),
-			CopyText:    state.copyFlashText,
-			RebindAll:   state.RegisterShortcuts,
-			ShowCapture: state.openFlashCapture,
-			HideCapture: state.hideFlashCapture,
-			Mark:        state.flashMark,
-			CloseMark:   state.closeMark,
-			CommandMark: commandMark,
-			ReturnMark:  returnMark,
+			Host:        s.featureHost(),
+			CopyText:    s.copyFlashText,
+			RebindAll:   s.RegisterShortcuts,
+			ShowCapture: s.openFlashCapture,
+			HideCapture: s.hideFlashCapture,
+			Mark:        s.flashMark,
+			CloseMark:   s.closeMark,
+			CommandMark: s.commandMark,
+			ReturnMark:  s.returnMark,
 		})
 	}
 	if deps.Diary != nil || deps.DiaryUnavailable {
-		state.diaryUI = diaryui.New(deps.Diary, state.featureHost(), state.diaryMark, state.openDiarySettings)
-		state.diaryUI.SetHeaderMarks(refreshMark, settingsMark)
+		s.diaryUI = diaryui.New(deps.Diary, s.featureHost(), s.diaryMark, s.openDiarySettings)
+		s.diaryUI.SetHeaderMarks(s.refreshMark, s.settingsMark)
 	}
 	if deps.Live != nil {
-		state.liveUI = liveui.New(liveui.Config{
+		s.liveUI = liveui.New(liveui.Config{
 			Service:      deps.Live,
-			Host:         state.featureHost(),
-			Dark:         func() bool { return state.dark },
-			OpenSettings: state.openSettings,
-			Mark:         liveMark,
-			CloseMark:    closeMark,
-			Tray:         func() *mygo.Tray { return state.tray },
+			Host:         s.featureHost(),
+			Dark:         func() bool { return s.dark },
+			OpenSettings: s.openSettings,
+			Mark:         s.liveMark,
+			CloseMark:    s.closeMark,
+			Tray:         func() *mygo.Tray { return s.tray },
 		})
 	}
-	if state.flashUI != nil {
-		state.translationUI.SetExtraRebind(func(register func(string, func()) error, text, screenshot string) {
-			state.flashUI.Rebind(register, text, screenshot)
+	if s.flashUI != nil {
+		s.translationUI.SetExtraRebind(func(register func(string, func()) error, text, screenshot string) {
+			s.flashUI.Rebind(register, text, screenshot)
 		})
 	}
-	state.bilibiliUI.AttachHost(state.featureHost())
-	state.animeUI.AttachHost(state.featureHost(), deps.Secrets)
-	state.prepareUpdates(deps.Updates)
-	state.playtimePanel.SetMark(steamMark)
-	state.playtimePanel.SetControllerMarks(dualSenseMark, switchProMark, xboxMark)
-	return state, nil
+	s.bilibiliUI.AttachHost(s.featureHost())
+	s.animeUI.AttachHost(s.featureHost(), deps.Secrets)
+	s.prepareUpdates(deps.Updates)
+	s.playtimePanel.SetMark(s.steamMark)
+	s.playtimePanel.SetControllerMarks(s.dualSenseMark, s.switchProMark, s.xboxMark)
 }
 
 // AttachUpdates 给 State 装上更新服务，或替换它已有的。
@@ -680,276 +519,6 @@ func refreshCallback(after func()) func() {
 	return func() {}
 }
 
-// menu 是托盘右键菜单：同时提供统一主窗口、托盘面板与高频快捷动作。
-func (s *State) menu() *mygo.Menu {
-	items := []*mygo.MenuItem{
-		{Label: "打开主窗口", Click: func(*mygo.MenuItem, *mygo.Window) { s.openMainWindow() }},
-		{Label: "打开面板", Click: func(*mygo.MenuItem, *mygo.Window) { s.Toggle() }},
-	}
-	if s.flashUI != nil {
-		items = append(items, &mygo.MenuItem{Label: "记一条便签", Click: func(*mygo.MenuItem, *mygo.Window) { s.openFlashCapture() }})
-	}
-	if s.diaryUI != nil {
-		items = append(items, &mygo.MenuItem{Label: "日记", Click: func(*mygo.MenuItem, *mygo.Window) { s.openDiary() }})
-	}
-	items = append(items, &mygo.MenuItem{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { s.openSettings() }})
-	// 就绪的更新在此赢得一行，位于设置与出口之间：菜单是应用被别的窗口挡住时唯一可达的地方。
-	// 其它状态都不配一行——在短菜单里，一个永远无事可做的条目只是噪音。
-	items = append(items, s.updateMenuItems()...)
-	items = append(items,
-		mygo.Separator(),
-		&mygo.MenuItem{Label: "退出 " + appName, Click: func(*mygo.MenuItem, *mygo.Window) { s.quit() }},
-	)
-	return mygo.NewMenu(items)
-}
-
-// popUpMenu 仅在本次右键单击时在图标旁显示菜单，如框架的 menubar 示例所做：
-// 若菜单一直设置着，每次左键单击都会变成菜单，而左键正是打开面板的方式。
-func (s *State) popUpMenu() {
-	if s.panel != nil {
-		s.panel.Close()
-	}
-	s.tray.SetMenu(s.menu())
-	defer s.tray.SetMenu(nil)
-	s.tray.PopUpMenu()
-}
-
-// Toggle 在托盘图标旁打开快捷窗口，若已打开则关闭。它是托盘点击、菜单项和全局快捷键调用的入口，
-// 因此必须立刻返回，且绝不等待任何东西。
-func (s *State) Toggle() {
-	if s.panel != nil {
-		s.panel.Close()
-		return
-	}
-	s.Open()
-}
-
-// Activate 在二次启动或 macOS 重新激活时响应：主窗口已打开时前置主窗口，否则呼出托盘悬浮窗。
-func (s *State) Activate() {
-	if s.mainWindow != nil {
-		s.mainWindow.Show()
-		s.mainWindow.Focus()
-		return
-	}
-	if s.tray == nil {
-		return
-	}
-	if s.panel != nil {
-		s.panel.Focus()
-		return
-	}
-	s.Open()
-}
-
-// quickWindowUsesPopover 报告快捷窗口能否就是系统 popover。自动外观下可以：
-// 其材质跟随桌面，因而与 Boku 的页面相配。固定深色外观只有注入深色材质时才能用；
-// 固定浅色则绘制应用自己的卡片，因为深色桌面上的原生 popover 会在浅色页面背后变深。
-func (s *State) quickWindowUsesPopover() bool {
-	switch s.appearance.Mode() {
-	case AppearanceSystem:
-		// 材质跟随桌面，页面亦然。
-		return true
-	case AppearanceDark:
-		// 材质不跟随被强制的外观；注入的外观才是让原生 popover 在此可用的原因。
-		return s.popoverAppearance != nil
-	default:
-		// 强制浅色保留应用卡片：平台桥接刻意只用于深色，
-		// 而深色桌面上的原生 popover 会在浅色页面背后变深。
-		return false
-	}
-}
-
-// quickWindowPlacement 决定快捷窗口从托盘图标出发的位置。
-// popover 把箭头对准图标中心；应用卡片在 macOS 上出于同样原因居中，其余情况保持既有末端对齐。
-func quickWindowPlacement(goos string, popover bool) mygo.Placement {
-	if goos == "darwin" && !popover {
-		return mygo.PlacementTop
-	}
-	return mygo.PlacementTopEnd
-}
-
-// Open 在托盘图标旁显示一个新的快捷窗口。
-//
-// 每次打开都重新创建窗口，而不是隐藏复用：flyout 在创建时贴靠托盘，复用会停在它首次显示的位置。
-func (s *State) Open() {
-	popover := s.quickWindowUsesPopover()
-	panel := mygo.NewFlyout(mygo.FlyoutOptions{
-		Tray:      s.tray,
-		Placement: quickWindowPlacement(runtime.GOOS, popover),
-		Gap:       4,
-		Width:     panelWidth,
-		Height:    s.quickWindowHeight(),
-		// Focusable：点击外部会关闭它，如系统菜单那样。
-		Focusable: true,
-		Shadow:    true,
-		// Popover：macOS 上是 NSPopover，绘制材质、圆角和指向图标的箭头。
-		// 自动外观下使用，注入深色材质时固定深色也使用；固定浅色则绘制应用卡片。
-		// 其它平台忽略该选项，由视图自绘背景。
-		Popover: popover,
-		Content: ui.View(s.View),
-	})
-	s.panel = panel
-	s.panelPopover = popover
-	s.syncPopoverAppearance()
-	panel.OnClosed(func() {
-		if s.panel == panel {
-			s.panel = nil
-			s.panelPopover = false
-			s.panelInjectedDark = false
-		}
-	})
-	// 打开窗口正是刷新的时机，且每次托盘点击无论缓存如何都会再次请求：一次点击显示的数字应是此刻的数字，
-	// 而非上次点击留下的。请求在主线程之外运行；视图从不自行启动工作，因为 MyGo 每帧会构建它多次。
-	//
-	// 动画服务可能已持有今日的磁盘缓存。在第一帧前把它的封面字节转成 UI 位图，
-	// 使缓存支撑的打开不会在网络刷新仍在进行时闪现占位标记。这是表现线程的图像解码，不是 I/O。
-	s.cacheAnimeCovers()
-	s.CachePlaytimeCovers()
-	// 被关注 UP 的块可能已持有上次刷新的行，其头像也可能已抓取。在第一帧前把它们转成位图并为它们定好 flyout 尺寸，
-	// 使打开时不会显示稍后才解析出来的占位符。
-	s.cacheBilibiliAvatars()
-	s.fitQuickWindow()
-	s.refreshAsync(true)
-}
-
-// quickWindowHeight 根据开关状态在半个屏幕高度上限内确定 flyout 尺寸。回退值让无屏幕的测试保持确定性。
-func (s *State) quickWindowHeight() int {
-	work := s.screenNear(s.cursorPoint())
-	return quickWindowHeightForContent(s.translationUI.ImageTaskCount(), s.readingBlocksOn(), work.Height)
-}
-
-// readingBlocksOn 报告用户阅读的块——今日动画更新或被关注的 UP——是否开启。
-// 任一开启都会让 flyout 以工作区的 quickEnabledHeightShare 高度打开，足以无需滚动地显示，又不占满屏幕。
-func (s *State) readingBlocksOn() bool {
-	if s.quickWindowLayout.Visible("anime") && s.animeService != nil && s.animeService.Enabled() && s.animeService.Username() != "" {
-		return true
-	}
-	return s.quickWindowLayout.Visible("bilibili") && s.bilibiliService != nil && s.bilibiliService.Enabled() && len(s.bilibiliService.UIDs()) > 0
-}
-
-// quickWindowHeightForTasks 是仅按图片任务定尺寸的规则。让它独立于桌面，
-// 使半屏保证无需真实托盘或显示器即可测试。
-func quickWindowHeightForTasks(tasks, workHeight int) int {
-	return quickWindowHeightForContent(tasks, false, workHeight)
-}
-
-// quickWindowHeightForContent 是完整定尺寸规则：
-//
-//   - 有阅读块开启：工作区的 30%，在面板下方显示几行；
-//   - 否则：基础高度，每个图片任务一行；
-//
-// 并且绝不超工作区的一半。
-//
-// 高度仅由设置和任务数决定——绝不来自测量内容。测量是此前的尝试，它以唯一要紧的方式出错：
-// 它读取的盒子跟随滚动偏移，拖动滚动条会在用户指针下改变窗口大小。
-//
-// 代价是：阅读块开启而内容很少时，flyout 可能比其行更高。这是用户看到后选择的权衡：
-// 可预测的高度胜过变动的高度。
-func quickWindowHeightForContent(tasks int, readingBlocks bool, workHeight int) int {
-	maxHeight := workHeight / 2
-	if maxHeight <= 0 {
-		maxHeight = panelHeight
-	}
-	wanted := panelHeight + max(tasks, 0)*quickTaskRowHeight
-	if readingBlocks {
-		// 该占比是下限而非目标：在较矮的屏幕上 30% 可能低于基础高度，
-		// 阅读块绝不能使 flyout 比没有它时更小。
-		wanted = max(wanted, int(float64(workHeight)*quickEnabledHeightShare))
-	}
-	return clampInt(wanted, min(panelHeight, maxHeight), maxHeight)
-}
-
-// fitQuickWindow 在任务添加、完成、重试或移除后，或在块开关后应用高度规则。
-// SetSize 是 MyGo 的 flyout API，它会同时把窗口重新贴靠到托盘锚点。
-func (s *State) fitQuickWindow() {
-	if s.panel != nil {
-		s.panel.SetSize(panelWidth, s.quickWindowHeight())
-	}
-}
-
-// View 绘制快捷窗口的一帧：面板、其下的剪贴板行和页脚。它自身没有标题栏——
-// flyout 从托盘图标悬挂，打开它的窗口才为应用命名——因此内容从窗口顶部开始。
-//
-// 窗口按应用自己的设计（design.go）绘制，而非框架默认主题：面板读作页面的第一个区块，它正是如此。
-func (s *State) View(c *ui.Context) {
-	s.useDesign(c)
-	c.Root().Background(ui.Transparent)
-	// 帧也是察觉就绪更新的地方，走与更新服务自身变更报告相同的判断（见 refreshReadyUpdate）：
-	// 通知每版本只显示一次，因此两者中先看到的一方处理后，另一方无事可做。
-	s.refreshReadyUpdate()
-	box := ui.Column(c).Fill()
-	switch {
-	case c.Vibrancy(): // macOS 上位于 popover 自身材质之上
-	case runtime.GOOS == "windows": // Windows 11 为 flyout 加圆角与轮廓
-		box.Background(presentation.ColorSurface)
-	case runtime.GOOS == "darwin":
-		// 固定外观在 macOS 上绘制应用卡片：系统绘制阴影并用细线勾勒卡片，
-		// 因此只绘其表面与圆角，不加第二道边框。
-		box.Background(presentation.ColorSurface).Radius(presentation.RadiusCard)
-	default:
-		box.Background(presentation.ColorSurface).Radius(presentation.RadiusCard).Border(1, presentation.ColorBorder)
-	}
-	box.Children(func() {
-		body := ui.Scroll(c).FillWidth().Grow(1)
-		body.Children(func() {
-			// 每个块自带其空间，两块之间的线属于窗口：设计中的块就是窗口，而非同一外边距内的行。
-			s.quickLayoutBlocks(c)
-			s.translationUI.QuickView(c)
-		})
-		// 剪贴板行收束内容：它关乎桌面而非某个面板，应位于窗口离数字最远的一端。
-		// 其下的线属于窗口——从一边延伸到另一边——页脚在其中保留自己的空间。
-		s.clipboardBottom(c)
-		presentation.QuickEdgeLine(c)
-		presentation.QuickWindowFooter(c, s.versionLine(), s.flyoutActions)
-	})
-}
-
-// clipboardBottom 在用户要求时绘制快捷窗口的剪贴板区域。没有该开关时区域根本不存在——
-// 没有分隔线、没有空行——因此从不需要它的窗口保持不变。
-func (s *State) clipboardBottom(c *ui.Context) {
-	if s.clipboard == nil {
-		return
-	}
-	if !s.clipboard.Settings().RegionVisible {
-		return
-	}
-	s.clipboardRegion(c)
-}
-
-// flyoutActions 是快捷窗口精简后的底栏：打开主窗口 / 识别二维码 / 截图翻译 / 退出。
-// 日记、闪念与设置均统一收口至主窗口左侧 Rail，避免 320pt 窄底栏堆叠过多图标。
-func (s *State) flyoutActions(c *ui.Context) {
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(4)).Children(func() {
-		if button := presentation.QuietIconButton(c, s.layoutMark, "打开主窗口"); button.Clicked() {
-			slog.Info("main window button clicked", "event", "main_window_opened", "source", "quick_window")
-			s.openMainWindow()
-		}
-		if s.translationUI.HasScreenshot() {
-			if button := presentation.QuietIconButton(c, s.qrMark, "识别二维码"); button.Clicked() {
-				slog.Info("QR recognition button clicked", "event", "qr_recognition_requested", "source", "quick_window")
-				s.translationUI.StartQRRecognition()
-			}
-			if button := presentation.QuietIconButton(c, s.screenshotMark, "截图翻译"); button.Clicked() {
-				slog.Info("screenshot translation button clicked", "event", "screenshot_translation_requested", "source", "quick_window")
-				s.translationUI.StartScreenshotTranslation()
-			}
-		}
-		if button := presentation.QuietIconButton(c, s.quitMark, "退出"); button.Clicked() {
-			slog.Info("quit button clicked", "event", "quit_requested", "source", "quick_window")
-			s.quit()
-		}
-	})
-}
-
-// versionLine 是页脚左侧显示的内容。
-func (s *State) versionLine() string {
-	version := strings.TrimSpace(s.version)
-	if version == "" {
-		version = "dev"
-	}
-	return appName + " " + version
-}
-
 // refreshAsync 在主线程之外获取列出的面板。
 //
 // force 请求无视缓存地刷新；否则只在快照缺失、过期或来自失败尝试时才请求某个面板。
@@ -961,4 +530,32 @@ func (s *State) refreshAsync(force bool) {
 	}
 	s.animeUI.RefreshAsync(false)
 	s.bilibiliUI.RefreshAsync(false)
+}
+
+// refreshAllManual 响应悬浮窗与看板右上角的全局刷新按钮，强制刷新全部面板、动画更新与 UP 动态。
+func (s *State) refreshAllManual() {
+	for _, panel := range s.panelService.List() {
+		s.panelUI.RefreshPanelAsync(panel.ID, true)
+	}
+	s.animeUI.RefreshAsync(true)
+	s.bilibiliUI.RefreshAsync(true)
+}
+
+func (s *State) anyRefreshing() bool {
+	for _, listed := range s.panelService.List() {
+		if s.panelService.View(listed.ID).Loading {
+			return true
+		}
+	}
+	if s.animeService != nil {
+		if _, _, loading, _ := s.animeService.View(); loading {
+			return true
+		}
+	}
+	if s.bilibiliService != nil {
+		if _, _, loading, _ := s.bilibiliService.View(); loading {
+			return true
+		}
+	}
+	return false
 }

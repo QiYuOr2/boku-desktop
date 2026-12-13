@@ -9,6 +9,7 @@
 package translate
 
 import (
+	"boku/internal/kit"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -83,25 +84,25 @@ func (s *Section) Set(settings Settings) { s.current = settings.Normalize() }
 // 根本没有它们的键，而把缺席的键读成 false 会关掉两个日语注释。
 func (s *Section) Decode(values map[string]json.RawMessage) error {
 	settings := s.current
-	if err := into(values, keyEnabled, &settings.Enabled); err != nil {
+	if err := kit.DecodeSectionKey(values, keyEnabled, &settings.Enabled); err != nil {
 		return err
 	}
-	if err := into(values, keyAccelerator, &settings.Accelerator); err != nil {
+	if err := kit.DecodeSectionKey(values, keyAccelerator, &settings.Accelerator); err != nil {
 		return err
 	}
-	if err := into(values, keyScreenshotAccelerator, &settings.ScreenshotAccelerator); err != nil {
+	if err := kit.DecodeSectionKey(values, keyScreenshotAccelerator, &settings.ScreenshotAccelerator); err != nil {
 		return err
 	}
-	if err := into(values, keyProvider, &settings.Provider); err != nil {
+	if err := kit.DecodeSectionKey(values, keyProvider, &settings.Provider); err != nil {
 		return err
 	}
-	if err := into(values, keyFurigana, &settings.Furigana); err != nil {
+	if err := kit.DecodeSectionKey(values, keyFurigana, &settings.Furigana); err != nil {
 		return err
 	}
-	if err := into(values, keyLoanwordGloss, &settings.LoanwordGloss); err != nil {
+	if err := kit.DecodeSectionKey(values, keyLoanwordGloss, &settings.LoanwordGloss); err != nil {
 		return err
 	}
-	if err := into(values, keyPinned, &settings.Pinned); err != nil {
+	if err := kit.DecodeSectionKey(values, keyPinned, &settings.Pinned); err != nil {
 		return err
 	}
 	// 延迟按「文件是否写了这个键」来读，而非「值是否非零」：零是用户可选的值
@@ -115,7 +116,7 @@ func (s *Section) Decode(values map[string]json.RawMessage) error {
 		settings.CloseDelay = time.Duration(delayMs) * time.Millisecond
 	}
 	var custom map[string]customDocument
-	if err := into(values, keyCustomServices, &custom); err != nil {
+	if err := kit.DecodeSectionKey(values, keyCustomServices, &custom); err != nil {
 		return err
 	}
 	// 每项都保留在其存储 id 下。没有地址的项被丢弃，而不是作为无名服务保留：
@@ -161,13 +162,3 @@ func (s *Section) Encode() (map[string]any, error) {
 }
 
 // into 解码设置对象里的一个键，文件未写它时保持不动。
-func into(values map[string]json.RawMessage, key string, out any) error {
-	raw, present := values[key]
-	if !present {
-		return nil
-	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("%s: %w", key, err)
-	}
-	return nil
-}

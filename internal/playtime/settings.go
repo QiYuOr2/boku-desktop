@@ -1,8 +1,8 @@
 package playtime
 
 import (
+	"boku/internal/kit"
 	"encoding/json"
-	"fmt"
 	"time"
 )
 
@@ -55,11 +55,11 @@ func (s *Section) Set(settings Settings) { s.current = settings.Normalize() }
 // Decode 读取本功能的键。缺失的键保持默认值：缺失的开关不能把录制关掉。
 func (s *Section) Decode(values map[string]json.RawMessage) error {
 	settings := s.current
-	if err := into(values, keyEnabled, &settings.Enabled); err != nil {
+	if err := kit.DecodeSectionKey(values, keyEnabled, &settings.Enabled); err != nil {
 		return err
 	}
 	var intervalMs int64
-	if err := into(values, keyPollInterval, &intervalMs); err != nil {
+	if err := kit.DecodeSectionKey(values, keyPollInterval, &intervalMs); err != nil {
 		return err
 	}
 	if intervalMs != 0 {
@@ -75,15 +75,4 @@ func (s *Section) Encode() (map[string]any, error) {
 		keyEnabled:      settings.Enabled,
 		keyPollInterval: settings.Interval().Milliseconds(),
 	}, nil
-}
-
-func into(values map[string]json.RawMessage, key string, out any) error {
-	raw, present := values[key]
-	if !present {
-		return nil
-	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("%s: %w", key, err)
-	}
-	return nil
 }

@@ -9,9 +9,9 @@
 package clipboard
 
 import (
+	"boku/internal/kit"
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 )
 
@@ -69,20 +69,20 @@ func (s *Section) Set(settings Settings) { s.current = settings.Normalize() }
 // 会把用户从未碰过的开关关掉。
 func (s *Section) Decode(values map[string]json.RawMessage) error {
 	settings := s.current
-	if err := into(values, keyRegionVisible, &settings.RegionVisible); err != nil {
+	if err := kit.DecodeSectionKey(values, keyRegionVisible, &settings.RegionVisible); err != nil {
 		return err
 	}
-	if err := into(values, keyMonitoring, &settings.Monitoring); err != nil {
+	if err := kit.DecodeSectionKey(values, keyMonitoring, &settings.Monitoring); err != nil {
 		return err
 	}
 	var intervalMs int64
-	if err := into(values, keyPollInterval, &intervalMs); err != nil {
+	if err := kit.DecodeSectionKey(values, keyPollInterval, &intervalMs); err != nil {
 		return err
 	}
 	if intervalMs != 0 {
 		settings.PollInterval = time.Duration(intervalMs) * time.Millisecond
 	}
-	if err := into(values, keyHistorySize, &settings.HistorySize); err != nil {
+	if err := kit.DecodeSectionKey(values, keyHistorySize, &settings.HistorySize); err != nil {
 		return err
 	}
 	s.current = settings.Normalize()
@@ -103,13 +103,3 @@ func (s *Section) Encode() (map[string]any, error) {
 // into 解码设置对象中的一个键，文件未指明它时保持原样。
 //
 // 它与存储记录的是同一规则，放在此处使本功能无需深入存储包即可遵循。
-func into(values map[string]json.RawMessage, key string, out any) error {
-	raw, present := values[key]
-	if !present {
-		return nil
-	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("%s: %w", key, err)
-	}
-	return nil
-}

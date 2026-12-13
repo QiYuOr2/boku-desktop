@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"boku/internal/kit"
 	"boku/internal/presentation"
 	"boku/internal/translate"
 	"context"
@@ -220,7 +221,7 @@ func (s *State) closeDelayField(c *ui.Context, settings translate.Settings) bool
 		milliseconds := settings.CloseDelayOr().Milliseconds()
 		switch {
 		case text == "":
-		case !isDigits(text):
+		case !kit.IsDigits(text):
 			invalid = true
 			return
 		default:
@@ -233,18 +234,6 @@ func (s *State) closeDelayField(c *ui.Context, settings translate.Settings) bool
 		}
 	})
 	return invalid
-}
-
-func isDigits(text string) bool {
-	if text == "" {
-		return false
-	}
-	for _, r := range text {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 func (s *State) shortcutSwitches(c *ui.Context) {

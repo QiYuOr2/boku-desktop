@@ -19,15 +19,51 @@ import (
 // 设置窗口只在首次被请求时创建，之后会被真正关闭：
 // 托盘应用在无人配置时应不占资源。
 const (
-	// 侧栏与页面宽均为 4px 整数倍，放大留白后表单与控件仍保持宽裕。
-	settingsSidebarWidth = 156
-	settingsPageWidth    = 584
-	settingsWidth        = settingsPageWidth + settingsSidebarWidth
 	// 页面在目标分区上方保留的空间，与 PageEdge 对齐。
 	settingsAnchor = 24
-	// 页面期望的高度；内容更多时滚动，而不是把窗口撑出屏幕。
-	settingsHeight = 680
+	// 单栏设置页最大内容宽度（扣除两侧 24px Inset 后卡片区正好 640px，与视觉稿 .settings-sheet 对齐）。
+	settingsContentMaxWidth = 688
 )
+
+type settingsTabKind int
+
+const (
+	settingsTabSources settingsTabKind = iota
+	settingsTabTranslate
+	settingsTabTools
+	settingsTabLayout
+	settingsTabAbout
+)
+
+type settingsTabDef struct {
+	kind  settingsTabKind
+	label string
+}
+
+var settingsTabs = []settingsTabDef{
+	{kind: settingsTabSources, label: "数据源"},
+	{kind: settingsTabTranslate, label: "翻译"},
+	{kind: settingsTabTools, label: "工具与内容"},
+	{kind: settingsTabLayout, label: "布局与外观"},
+	{kind: settingsTabAbout, label: "关于"},
+}
+
+func settingsTabForSection(kind settingsSectionKind) settingsTabKind {
+	switch kind {
+	case sectionAPIKey, sectionAnime, sectionBilibili:
+		return settingsTabSources
+	case sectionTranslate, sectionLive:
+		return settingsTabTranslate
+	case sectionClipboard, sectionDiary, sectionFlash:
+		return settingsTabTools
+	case sectionQuickLayout, sectionGeneral:
+		return settingsTabLayout
+	case sectionAbout:
+		return settingsTabAbout
+	default:
+		return settingsTabSources
+	}
+}
 
 type settingsSectionKind int
 
@@ -99,35 +135,42 @@ func (s *State) openSettings() {
 	s.openMainPage(presentation.PageSettings)
 }
 
-// settingsPageView 构建可嵌入统一主窗口右侧的设置页：左侧 156px 分区侧栏 + 右侧滚动设置画布。
-// 版本信息位于「关于」分区内，不再重复绘制独立底栏。
+// settingsPageView 构建嵌入统一主窗口右侧的设置页：
+// 去掉第二层侧边栏，改用顶部 5 分类横向标签栏 + 居中 680px 单栏滚动内容。
 func (s *State) settingsPageView(c *ui.Context) {
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(presentation.ColorCanvas).Children(func() {
-		s.settingsSidebar(c)
-		ui.Column(c).Fill().Grow(1).Background(presentation.ColorCanvas).Children(func() {
-			body := ui.Scroll(c).FillWidth().Grow(1).TrackScroll(&s.settingsScroll)
-			body.Children(func() {
-				presentation.Content(c, false, func() {
-					s.settingsPageContent(c, body)
+	ui.Column(c).Fill().Background(presentation.ColorCanvas).Children(func() {
+		s.settingsTopTabs(c)
+		body := ui.Scroll(c).FillWidth().Grow(1).TrackScroll(&s.settingsScroll)
+		body.Children(func() {
+			ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+				ui.Column(c).FillWidth().MaxWidth(float32(settingsContentMaxWidth)).Children(func() {
+					presentation.Content(c, false, func() {
+						s.settingsPageContent(c, body)
+					})
 				})
 			})
 		})
 	})
 }
 
+func (s *State) settingsPagesForTab(tab settingsTabKind) []*settingsPage {
+	all := s.settingsPages()
+	out := make([]*settingsPage, 0, len(all))
+	for _, page := range all {
+		if settingsTabForSection(page.kind) == tab {
+			out = append(out, page)
+		}
+	}
+	return out
+}
+
 func (s *State) settingsPageContent(c *ui.Context, body ui.Element) {
-	pages := s.settingsPages()
+	pages := s.settingsPagesForTab(s.settingsTab)
 	sections := make([]settingsSectionBox, 0, len(pages))
 	for index, page := range pages {
 		if index > 0 {
 			presentation.BetweenSections(c)
 		}
-		// 每个分区是一个盒子，算术便有盒子自身的顶边可用：MyGo 给元素的是前一帧布局出的
-		// 盒子，也就是点击能作用到的第一个盒子。它的标题是内部自成一个盒子：侧栏跟随的是
-		// 标题所在，而非分区起点。
-		//
-		// 保存的是 handle 而非 element：element 属于构建它的帧，handle 才能让一块视图在
-		// 下一帧被重新找到。
 		section := ui.Box(c).FillWidth()
 		record := settingsSectionBox{kind: page.kind}
 		section.Bind(&record.box)
@@ -269,79 +312,105 @@ func (s *State) sectionInView(c *ui.Context, sections []settingsSectionBox, body
 	return active
 }
 
-func (s *State) settingsSidebar(c *ui.Context) {
-	active := s.settingsSection
-	ui.Column(c).
-		Width(float32(settingsSidebarWidth)).
+func (s *State) settingsTopTabs(c *ui.Context) {
+	ui.Row(c).
+		FillWidth().
+		Height(float32(54)).
 		Shrink(0).
 		Background(presentation.ColorSidebar).
-		// 侧栏的边界只在朝向页面的那一侧：那是两块区域相接的地方。
-		BorderWidth(0, 0, 0, 1).
+		BorderWidth(0, 0, 1, 0).
 		BorderColor(presentation.ColorBorder).
-		Padding(float32(16), float32(12)).
-		Gap(float32(4)).
+		Padding(0, presentation.PageEdge).
+		AlignItems(ui.Center).
+		Gap(float32(24)).
 		Children(func() {
-			for _, page := range s.settingsPages() {
-				if s.settingsNav(c, page, page.kind == active) {
-					s.openSettingsSection(page.kind)
+			ui.Text(c, "设置").
+				FontSize(float32(16)).
+				FontWeight(600).
+				TextColor(presentation.ColorText).
+				SingleLine().
+				Shrink(0)
+			ui.Row(c).FillHeight().AlignItems(ui.Stretch).Gap(float32(4)).Children(func() {
+				for _, tab := range settingsTabs {
+					if s.settingsTabButton(c, tab, s.settingsTab == tab.kind) {
+						s.selectSettingsTab(tab.kind)
+					}
 				}
-			}
+			})
+			ui.Spacer(c)
 		})
 }
 
-// settingsNav 是侧栏的一个入口：24×24 透明框内 18px 图标与名称，选中时以品牌绿填充。
-func (s *State) settingsNav(c *ui.Context, page *settingsPage, open bool) bool {
-	row := ui.ButtonBase(c).Label(page.name).
-		FillWidth().
+func (s *State) settingsTabButton(c *ui.Context, tab settingsTabDef, selected bool) bool {
+	c.Key("settings-tab-" + tab.label)
+	// 不调用 Element.Selected(true)：MyGo 会给 Selected 元素铺满主题强调色背景，
+	// 顶栏标签只用字色加粗与底部 2px 品牌绿细线表达选中态。
+	btn := ui.ButtonBase(c).
+		Label(tab.label).
+		FillHeight().
 		Focusable().
 		Role(ui.RoleTab).
-		Selected(open).
-		Cursor(ui.CursorPointer).
-		Padding(float32(8), float32(12)).
-		Radius(presentation.RadiusField).
-		Justify(ui.Start).
-		AlignItems(ui.Center).
-		Gap(float32(8))
-	ink := presentation.ColorTextBody
+		Background(ui.Transparent).
+		Cursor(ui.CursorPointer)
+	ink := presentation.ColorTextMuted
+	weight := 500
 	switch {
-	case open:
-		row.Background(presentation.ColorBrand)
-		ink = presentation.ColorOnBrand
-	case row.Hovered() || row.Focused():
-		row.Background(presentation.ColorHover)
+	case selected:
+		ink = presentation.ColorText
+		weight = 600
+	case btn.Hovered() || btn.Focused():
+		ink = presentation.ColorTextBody
 	}
-	if !open && row.Pressed() {
-		row.Background(presentation.ColorActive)
-	}
-	icon := presentation.ColorTextMuted
-	if open {
-		icon = presentation.ColorOnBrand
-	}
-	row.Children(func() {
-		if page.mark != nil {
-			ui.Box(c).Size(presentation.IconBoxSize, presentation.IconBoxSize).Shrink(0).Center().Children(func() {
-				ui.Icon(c, page.mark).Size(presentation.IconGlyphSize, presentation.IconGlyphSize).Shrink(0).TextColor(icon)
+	btn.Children(func() {
+		ui.Column(c).FillHeight().AlignItems(ui.Stretch).Children(func() {
+			ui.Spacer(c)
+			ui.Box(c).Padding(0, float32(12)).Center().Children(func() {
+				ui.Text(c, tab.label).
+					FontSize(float32(13)).
+					FontWeight(weight).
+					TextColor(ink).
+					SingleLine()
 			})
-		}
-		ui.Text(c, page.name).
-			FontSize(presentation.SizeBody).
-			FontWeight(500).
-			TextColor(ink).
-			SingleLine()
+			ui.Spacer(c)
+			ui.Box(c).FillWidth().Padding(0, float32(10)).Children(func() {
+				indicator := ui.Box(c).FillWidth().Height(float32(2)).Radius(float32(2))
+				if selected {
+					indicator.Background(presentation.ColorBrand)
+				} else {
+					indicator.Background(ui.Transparent)
+				}
+			})
+		})
 	})
-	return row.Clicked()
+	return btn.Clicked()
 }
 
-// openSettingsSection 响应侧栏点击：页面被带到该分区，入口在这一帧即标记为打开，
-// 而不是等滚动到达处。
-//
-// 两半都重要：只读滚动会在页面移动时标记尚未离开的入口；而点击必须把分区留在身后，
-// 因为移动在下一帧才计算，那时目标分区的盒子才存在。
+func (s *State) selectSettingsTab(tab settingsTabKind) {
+	if s.settingsTab == tab {
+		return
+	}
+	s.settingsTab = tab
+	s.settingsReveal = nil
+	s.settingsAiming = false
+	s.settingsWaitLayout = false
+	s.settingsScroll.ScrollTo(0, 0, ui.Animation{})
+	if pages := s.settingsPagesForTab(tab); len(pages) > 0 {
+		s.settingsSection = pages[0].kind
+	}
+	s.Refresh()
+}
+
+// openSettingsSection 切到对应顶部分类标签并定位到目标分区（供日记/更新/面板卡片跨页跳转复用）。
 func (s *State) openSettingsSection(kind settingsSectionKind) {
 	pages := s.settingsPages()
 	for index, page := range pages {
 		if page.kind != kind {
 			continue
+		}
+		targetTab := settingsTabForSection(kind)
+		if s.settingsTab != targetTab {
+			s.settingsTab = targetTab
+			s.settingsScroll.ScrollTo(0, 0, ui.Animation{})
 		}
 		s.settingsSection = kind
 		s.settingsReveal = &pages[index].kind
@@ -349,7 +418,6 @@ func (s *State) openSettingsSection(kind settingsSectionKind) {
 		s.settingsWaitLayout = false
 		break
 	}
-	// 点击已在当前帧响应，页面在下一帧移动：帧是把请求带给滚动容器的载体。
 	s.Refresh()
 }
 

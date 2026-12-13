@@ -98,7 +98,7 @@ func (a *Adapter) Normalize(result domain.FetchResult, panel domain.Panel) (doma
 
 	snapshot := domain.Snapshot{
 		PanelID:      panel.ID,
-		ProviderID:   providerIDOf(result),
+		ProviderID:   kit.ProviderIDOf(result, contract.ProviderID),
 		ObservedAt:   result.FetchedAt,
 		Status:       status,
 		Observations: observations,
@@ -148,50 +148,19 @@ func amount(info balanceInfo, field, value string) (int64, error) {
 // observations 按面板定义的指标顺序构建观测项，主指标排第一。响应中没有值的
 // 指标判为坏响应，而不是零。
 func observations(panel domain.Panel, values map[string]int64, observedAt time.Time) ([]domain.Observation, error) {
-	all := Metrics()
-	if len(panel.MetricKeys) == 0 {
-		panel.MetricKeys = make([]string, 0, len(all))
-		for _, m := range all {
-			panel.MetricKeys = append(panel.MetricKeys, m.Key)
-		}
+	domainValues := make(map[string]domain.Value, len(values))
+	for k, v := range values {
+		domainValues[k] = domain.NumberValue(v)
 	}
-	built := make([]domain.Observation, 0, len(panel.MetricKeys))
-	for _, key := range panel.MetricKeys {
-		metric, ok := Metric(key)
-		if !ok {
-			return nil, fmt.Errorf("the panel asks for metric %q, which this provider does not report", key)
-		}
-		value, ok := values[key]
-		if !ok {
-			return nil, fmt.Errorf("the response has no value for metric %q", key)
-		}
-		if metric.ValueType != domain.ValueTypeNumber {
-			return nil, fmt.Errorf("metric %q is not a number", key)
-		}
-		built = append(built, domain.Observation{
-			MetricKey:  key,
-			Value:      domain.NumberValue(value),
-			ObservedAt: observedAt,
-		})
-	}
-	return built, nil
-}
-
-func providerIDOf(result domain.FetchResult) string {
-	if result.ProviderID != "" {
-		return result.ProviderID
-	}
-	return contract.ProviderID
+	return kit.BuildObservations(kit.ObservationSpec{
+		RequestedKeys: panel.MetricKeys,
+		AllMetrics:    Metrics(),
+		Lookup:        Metric,
+	}, domainValues, observedAt)
 }
 
 func badResponse(result domain.FetchResult, format string, args ...any) error {
-	return &domain.BadResponseError{
-		ProviderID: providerIDOf(result),
-		Endpoint:   result.Endpoint,
-		HTTPStatus: result.HTTPStatus,
-		Reason:     fmt.Sprintf(format, args...),
-		Snippet:    domain.Snippet(result.Payload),
-	}
+	return kit.BadResponse(result, contract.ProviderID, format, args...)
 }
 
 var _ domain.Adapter = (*Adapter)(nil)

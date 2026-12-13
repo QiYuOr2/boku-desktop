@@ -233,12 +233,5 @@ func (s *Store) write() error {
 // 用户的选择（开关全关、时长全零），从而把该功能对所有人关掉。
 // 放在文件格式旁边，让各 Section 用同一方式处理缺失键。
 func Into(values map[string]json.RawMessage, key string, out any) error {
-	raw, present := values[key]
-	if !present {
-		return nil
-	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("%s: %w", key, err)
-	}
-	return nil
+	return kit.DecodeSectionKey(values, key, out)
 }
