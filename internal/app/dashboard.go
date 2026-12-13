@@ -71,44 +71,52 @@ func (s *State) dashboardPageView(c *ui.Context) {
 
 // dashboardHeaderBar 与设置页 54px 顶栏保持同一基线；刷新与布局按钮统一 32px 等高。
 func (s *State) dashboardHeaderBar(c *ui.Context) {
-	ui.Row(c).
+	rightPad := float32(presentation.PageEdge)
+	if s.usesCustomTitleBar() {
+		rightPad = 16
+	}
+	row := ui.Row(c).
 		FillWidth().
 		Height(float32(54)).
 		Shrink(0).
 		Background(presentation.ColorSidebar).
 		BorderWidth(0, 0, 1, 0).
 		BorderColor(presentation.ColorBorder).
-		Padding(0, presentation.PageEdge).
+		Padding(0, rightPad, 0, presentation.PageEdge).
 		AlignItems(ui.Center).
-		Gap(float32(8)).
-		Children(func() {
-			ui.Text(c, "看板").
-				FontSize(float32(16)).
-				FontWeight(600).
-				TextColor(presentation.ColorText).
-				SingleLine().
-				Shrink(0)
-			ui.Spacer(c)
-			if s.dashboardEditing {
-				if dashboardCompactAction(c, "reset", "重置", false) {
-					s.resetDashboardLayout()
-				}
-				if dashboardCompactAction(c, "done", "完成", true) {
-					s.dashboardEditing = false
-					s.dashboardDraggingID = ""
-					s.dashboardStatus = ""
-				}
-			} else {
-				if dashboardToolIcon(c, "refresh", s.refreshMark, "刷新全部") {
-					s.refreshAllManual()
-				}
-				if dashboardCompactAction(c, "layout", "布局", false) {
-					s.dashboardEditing = true
-					s.dashboardDraggingID = ""
-					s.dashboardStatus = ""
-				}
+		Gap(float32(8))
+	if s.usesCustomTitleBar() {
+		row.DragWindow()
+	}
+	row.Children(func() {
+		ui.Text(c, "看板").
+			FontSize(float32(16)).
+			FontWeight(600).
+			TextColor(presentation.ColorText).
+			SingleLine().
+			Shrink(0)
+		ui.Spacer(c)
+		if s.dashboardEditing {
+			if dashboardCompactAction(c, "reset", "重置", false) {
+				s.resetDashboardLayout()
 			}
-		})
+			if dashboardCompactAction(c, "done", "完成", true) {
+				s.dashboardEditing = false
+				s.dashboardDraggingID = ""
+				s.dashboardStatus = ""
+			}
+		} else {
+			if dashboardToolIcon(c, "refresh", s.refreshMark, "刷新全部") {
+				s.refreshAllManual()
+			}
+			if dashboardCompactAction(c, "layout", "布局", false) {
+				s.dashboardEditing = true
+				s.dashboardDraggingID = ""
+				s.dashboardStatus = ""
+			}
+		}
+		s.windowCaptionControls(c, true)
+	})
 }
 
 func (s *State) dashboardBentoGrid(c *ui.Context, available []string, items []preferences.DashboardItem) {
@@ -769,20 +777,38 @@ func (s *State) toolsPageView(c *ui.Context) {
 	}
 	active := s.activeToolsTab(tabs)
 	ui.Column(c).Fill().Background(presentation.ColorCanvas).Children(func() {
-		ui.Row(c).FillWidth().Shrink(0).Justify(ui.Center).
-			Padding(float32(18), presentation.PageEdge, float32(0), presentation.PageEdge).
-			Children(func() {
-				ui.Row(c).FillWidth().MaxWidth(float32(1120)).
-					BorderWidth(0, 0, 1, 0).
-					BorderColor(presentation.ColorBorder).
-					AlignItems(ui.End).
-					Gap(float32(20)).
-					Children(func() {
-						for _, tab := range tabs {
-							s.toolsTabButton(c, tab, tab.kind == active)
-						}
-					})
+		rightPad := float32(presentation.PageEdge)
+		if s.usesCustomTitleBar() {
+			rightPad = 16
+		}
+		hdr := ui.Row(c).
+			FillWidth().
+			Height(float32(54)).
+			Shrink(0).
+			Background(presentation.ColorSidebar).
+			BorderWidth(0, 0, 1, 0).
+			BorderColor(presentation.ColorBorder).
+			Padding(0, rightPad, 0, presentation.PageEdge).
+			AlignItems(ui.Center).
+			Gap(float32(24))
+		if s.usesCustomTitleBar() {
+			hdr.DragWindow()
+		}
+		hdr.Children(func() {
+			ui.Text(c, "工具").
+				FontSize(float32(16)).
+				FontWeight(600).
+				TextColor(presentation.ColorText).
+				SingleLine().
+				Shrink(0)
+			ui.Row(c).FillHeight().AlignItems(ui.Stretch).Gap(float32(4)).Children(func() {
+				for _, tab := range tabs {
+					s.toolsTabButton(c, tab, tab.kind == active)
+				}
 			})
+			ui.Spacer(c)
+			s.windowCaptionControls(c, false)
+		})
 		ui.Column(c).FillWidth().Grow(1).Children(func() {
 			switch active {
 			case toolsTabTranslation:
@@ -798,7 +824,7 @@ func (s *State) toolsPageView(c *ui.Context) {
 
 func (s *State) toolsTabButton(c *ui.Context, tab toolsTabItem, active bool) {
 	c.Key("tools-tab-" + tab.label)
-	btn := ui.ButtonBase(c).Label(tab.label).Cursor(ui.CursorPointer)
+	btn := ui.ButtonBase(c).Label(tab.label).FillHeight().Background(ui.Transparent).Cursor(ui.CursorPointer)
 	ink := presentation.ColorTextMuted
 	weight := 500
 	if active {
@@ -808,18 +834,24 @@ func (s *State) toolsTabButton(c *ui.Context, tab toolsTabItem, active bool) {
 		ink = presentation.ColorText
 	}
 	btn.Children(func() {
-		ui.Column(c).AlignItems(ui.Stretch).Gap(float32(8)).Children(func() {
-			ui.Text(c, tab.label).
-				FontSize(float32(15)).
-				FontWeight(weight).
-				TextColor(ink).
-				SingleLine()
-			indicator := ui.Box(c).FillWidth().Height(float32(2)).Radius(float32(1))
-			if active {
-				indicator.Background(presentation.ColorBrand)
-			} else {
-				indicator.Background(ui.Transparent)
-			}
+		ui.Column(c).FillHeight().AlignItems(ui.Stretch).Children(func() {
+			ui.Spacer(c)
+			ui.Box(c).Padding(0, float32(12)).Center().Children(func() {
+				ui.Text(c, tab.label).
+					FontSize(float32(13)).
+					FontWeight(weight).
+					TextColor(ink).
+					SingleLine()
+			})
+			ui.Spacer(c)
+			ui.Box(c).FillWidth().Padding(0, float32(10)).Children(func() {
+				indicator := ui.Box(c).FillWidth().Height(float32(2)).Radius(float32(2))
+				if active {
+					indicator.Background(presentation.ColorBrand)
+				} else {
+					indicator.Background(ui.Transparent)
+				}
+			})
 		})
 	})
 	if btn.Clicked() {

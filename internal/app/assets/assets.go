@@ -109,6 +109,14 @@ var (
 	eyeOffSVG []byte
 	//go:embed grip.svg
 	gripSVG []byte
+	//go:embed window-minimize.svg
+	windowMinimizeSVG []byte
+	//go:embed window-maximize.svg
+	windowMaximizeSVG []byte
+	//go:embed window-restore.svg
+	windowRestoreSVG []byte
+	//go:embed window-close.svg
+	windowCloseSVG []byte
 )
 
 // gaugeSVG 是仓库里尚无自身绘图的 provider 所用块的占位标志：一个仪表，
@@ -134,6 +142,18 @@ var chevronRightSVG []byte
 
 //go:embed steam.svg
 var steamSVG []byte
+
+//go:embed qr-wifi.svg
+var qrWiFiSVG []byte
+
+//go:embed qr-shield.svg
+var qrShieldSVG []byte
+
+//go:embed qr-mail.svg
+var qrMailSVG []byte
+
+//go:embed qr-phone.svg
+var qrPhoneSVG []byte
 
 // 游戏时长标题的手柄标志。三者都是平面彩色绘制，以图片形式展示以保留色调。
 // Switch Pro 是黑色机身、浅色边框与 Super Famicom 按键配色。Xbox（含走
@@ -228,6 +248,18 @@ func Screenshot() []byte { return screenshotSVG }
 // QR 返回启动屏幕二维码识别的标志。
 func QR() []byte { return qrSVG }
 
+// QRWiFi 返回二维码 Wi-Fi 记录图标（来源：kubai-icons）。
+func QRWiFi() []byte { return qrWiFiSVG }
+
+// QRShield 返回二维码验证器记录图标（来源：kubai-icons）。
+func QRShield() []byte { return qrShieldSVG }
+
+// QRMail 返回二维码邮箱记录图标（来源：kubai-icons）。
+func QRMail() []byte { return qrMailSVG }
+
+// QRPhone 返回二维码电话记录图标（来源：kubai-icons）。
+func QRPhone() []byte { return qrPhoneSVG }
+
 // HistoryText 返回内容为文本的记录所用标志。
 func HistoryText() []byte { return historyTextSVG }
 
@@ -242,6 +274,18 @@ func HistoryCode() []byte { return historyCodeSVG }
 
 // Sliders 返回看板布局调整按钮所用的调节滑块标志。
 func Sliders() []byte { return slidersSVG }
+
+// WindowMinimize 返回 Windows 自绘标题栏最小化图标（来源：kubai-icons）。
+func WindowMinimize() []byte { return windowMinimizeSVG }
+
+// WindowMaximize 返回 Windows 自绘标题栏最大化图标（来源：kubai-icons）。
+func WindowMaximize() []byte { return windowMaximizeSVG }
+
+// WindowRestore 返回 Windows 自绘标题栏还原图标（来源：kubai-icons）。
+func WindowRestore() []byte { return windowRestoreSVG }
+
+// WindowClose 返回 Windows 自绘标题栏关闭图标（来源：kubai-icons）。
+func WindowClose() []byte { return windowCloseSVG }
 
 // Icon 返回缩放到 size×size 像素的应用图标 PNG。
 //

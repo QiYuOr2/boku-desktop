@@ -1,8 +1,1 @@
-<!-- The "pin" mark: a pin seen from the side, as the translation window draws
-     to keep itself open. It is drawn in currentColor, so whoever shows it
-     decides the color — the window draws it in the brand green while it is
-     pinned, which is what the mark also says. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M12 17v5"/>
-  <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17.25L12 21.25"/><path d="M7.75 5C7.75 4.071 7.75 3.482 8.116 3.116C8.482 2.75 9.071 2.75 10 2.75L14 2.75C14.929 2.75 15.518 2.75 15.884 3.116C16.25 3.482 16.25 4.071 16.25 5L16.25 5.75C16.25 6.207 16.25 6.561 16.03 6.78C15.811 7 15.457 7 15 7L15 7L15 11L18.691 14.473C18.851 14.624 19.053 14.815 19.152 15.043C19.25 15.27 19.25 15.548 19.25 15.768L19.25 15.768C19.25 16.193 19.25 16.664 18.957 16.957C18.664 17.25 18.193 17.25 17.768 17.25L6.232 17.25C5.807 17.25 5.336 17.25 5.043 16.957C4.75 16.664 4.75 16.193 4.75 15.768L4.75 15.768C4.75 15.548 4.75 15.27 4.848 15.043C4.947 14.815 5.149 14.624 5.309 14.473L9 11L9 7L9 7C8.543 7 8.189 7 7.97 6.78C7.75 6.561 7.75 6.207 7.75 5.75Z"/></svg>

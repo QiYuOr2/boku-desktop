@@ -9,17 +9,21 @@ import (
 
 func TestMarksAreSVGDocuments(t *testing.T) {
 	marks := map[string][]byte{
-		"TV":         TV(),
-		"TVBilibili": TVBilibili(),
-		"DualSense":  DualSense(),
-		"SwitchPro":  SwitchPro(),
-		"Xbox":       Xbox(),
-		"Diary":      Diary(),
-		"Lightbulb":  Lightbulb(),
-		"Command":    Command(),
-		"Return":     Return(),
-		"Live":       Live(),
-		"Sliders":    Sliders(),
+		"TV":             TV(),
+		"TVBilibili":     TVBilibili(),
+		"DualSense":      DualSense(),
+		"SwitchPro":      SwitchPro(),
+		"Xbox":           Xbox(),
+		"Diary":          Diary(),
+		"Lightbulb":      Lightbulb(),
+		"Command":        Command(),
+		"Return":         Return(),
+		"Live":           Live(),
+		"Sliders":        Sliders(),
+		"WindowMinimize": WindowMinimize(),
+		"WindowMaximize": WindowMaximize(),
+		"WindowRestore":  WindowRestore(),
+		"WindowClose":    WindowClose(),
 	}
 	for name, data := range marks {
 		t.Run(name, func(t *testing.T) {

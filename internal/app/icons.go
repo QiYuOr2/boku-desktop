@@ -30,6 +30,10 @@ type appIcons struct {
 	flashMark        *ui.SVG
 	screenshotMark   *ui.SVG
 	qrMark           *ui.SVG
+	qrWiFiMark       *ui.SVG
+	qrShieldMark     *ui.SVG
+	qrMailMark       *ui.SVG
+	qrPhoneMark      *ui.SVG
 	copyMark         *ui.SVG
 	pinMark          *ui.SVG
 	closeMark        *ui.SVG
@@ -48,6 +52,11 @@ type appIcons struct {
 	dualSenseMark    *ui.SVG
 	switchProMark    *ui.SVG
 	xboxMark         *ui.SVG
+	windowMinMark    *ui.SVG
+	windowMaxMark    *ui.SVG
+	windowResMark    *ui.SVG
+	windowCloseMark  *ui.SVG
+	brandBitmap      *ui.Bitmap
 }
 
 func loadAppIcons() (appIcons, error) {
@@ -76,6 +85,10 @@ func loadAppIcons() (appIcons, error) {
 		{"quit", assets.Quit, &icons.quitMark},
 		{"screenshot", assets.Screenshot, &icons.screenshotMark},
 		{"QR", assets.QR, &icons.qrMark},
+		{"QR wifi", assets.QRWiFi, &icons.qrWiFiMark},
+		{"QR shield", assets.QRShield, &icons.qrShieldMark},
+		{"QR mail", assets.QRMail, &icons.qrMailMark},
+		{"QR phone", assets.QRPhone, &icons.qrPhoneMark},
 		{"copy", assets.Copy, &icons.copyMark},
 		{"pin", assets.Pin, &icons.pinMark},
 		{"close", assets.Close, &icons.closeMark},
@@ -94,6 +107,10 @@ func loadAppIcons() (appIcons, error) {
 		{"DualSense", assets.DualSense, &icons.dualSenseMark},
 		{"Switch Pro", assets.SwitchPro, &icons.switchProMark},
 		{"Xbox", assets.Xbox, &icons.xboxMark},
+		{"window minimize", assets.WindowMinimize, &icons.windowMinMark},
+		{"window maximize", assets.WindowMaximize, &icons.windowMaxMark},
+		{"window restore", assets.WindowRestore, &icons.windowResMark},
+		{"window close", assets.WindowClose, &icons.windowCloseMark},
 	}
 	for _, spec := range specs {
 		svg, err := ui.ParseSVG(spec.raw())
@@ -101,6 +118,11 @@ func loadAppIcons() (appIcons, error) {
 			return appIcons{}, fmt.Errorf("app: parse the %s mark: %w", spec.name, err)
 		}
 		*spec.dst = svg
+	}
+	if raw, err := assets.Icon(48); err == nil {
+		if bmp, err := ui.DecodeBitmap(raw); err == nil {
+			icons.brandBitmap = bmp
+		}
 	}
 	return icons, nil
 }

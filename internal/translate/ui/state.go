@@ -31,33 +31,34 @@ type Notifier interface {
 }
 
 type State struct {
-	translate                                                     *translate.Translate
-	qrHistory                                                     *translate.QRHistoryStore
-	clipboard                                                     *clipboard.Clipboard
-	screenshot                                                    domain.ScreenshotDevice
-	regionCapture                                                 RegionCapture
-	qrDecode                                                      func([]byte) (string, error)
-	regionSession                                                 *regionCaptureSession
-	shortcuts                                                     ShortcutRegistrar
-	translateWindow                                               CardWindow
-	cardWindows                                                   func(func(), func(), func()) CardWindow
-	translateNotice, delayInput                                   string
-	translation                                                   translationState
-	translationHeight, cardHeight, cardSettle                     int
-	cardMeasuring                                                 bool
-	cursor                                                        mygo.Point
-	cursorSet                                                     bool
-	translateCloseTimer                                           *time.Timer
-	translationVisible                                            bool
-	shortcut, screenshotShortcut                                  shortcutState
-	imageTasks                                                    []imageTranslationTask
-	nextImageTaskID                                               uint64
-	selectionGranted                                              bool
-	copyMark, pinMark, closeMark, screenshotMark, translationMark *ui.SVG
-	notifier                                                      Notifier
-	host                                                          presentation.Host
-	dark                                                          func() bool
-	connectionsBusy                                               func() bool
+	translate                                                                         *translate.Translate
+	qrHistory                                                                         *translate.QRHistoryStore
+	clipboard                                                                         *clipboard.Clipboard
+	screenshot                                                                        domain.ScreenshotDevice
+	regionCapture                                                                     RegionCapture
+	qrDecode                                                                          func([]byte) (string, error)
+	regionSession                                                                     *regionCaptureSession
+	shortcuts                                                                         ShortcutRegistrar
+	translateWindow                                                                   CardWindow
+	cardWindows                                                                       func(func(), func(), func()) CardWindow
+	translateNotice, delayInput                                                       string
+	translation                                                                       translationState
+	translationHeight, cardHeight, cardSettle                                         int
+	cardMeasuring                                                                     bool
+	cursor                                                                            mygo.Point
+	cursorSet                                                                         bool
+	translateCloseTimer                                                               *time.Timer
+	translationVisible                                                                bool
+	shortcut, screenshotShortcut                                                      shortcutState
+	imageTasks                                                                        []imageTranslationTask
+	nextImageTaskID                                                                   uint64
+	selectionGranted                                                                  bool
+	copyMark, pinMark, closeMark, screenshotMark, translationMark                     *ui.SVG
+	qrMark, qrLinkMark, qrWiFiMark, qrShieldMark, qrMailMark, qrPhoneMark, qrTextMark *ui.SVG
+	notifier                                                                          Notifier
+	host                                                                              presentation.Host
+	dark                                                                              func() bool
+	connectionsBusy                                                                   func() bool
 	// MyGo 只能一次释放全部绑定；重绑时须恢复其它功能的快捷键。
 	extraRebind func(register func(string, func()) error, text, screenshot string)
 
@@ -70,6 +71,7 @@ type State struct {
 	historyConfirmClr bool
 	historyCopiedKey  string
 	historyCopiedAt   time.Time
+	historyWidth      float32
 	qrEntries         []translate.QREntry
 	qrErr             error
 	qrLoaded          bool
@@ -78,24 +80,26 @@ type State struct {
 	qrConfirmClr      bool
 	qrCopiedID        string
 	qrCopiedAt        time.Time
+	qrWidth           float32
 }
 
 type Config struct {
-	Service                                                       *translate.Translate
-	QRHistory                                                     *translate.QRHistoryStore
-	Clipboard                                                     *clipboard.Clipboard
-	Screenshot                                                    domain.ScreenshotDevice
-	RegionCapture                                                 RegionCapture
-	Shortcuts                                                     ShortcutRegistrar
-	Host                                                          presentation.Host
-	Dark                                                          func() bool
-	Notifier                                                      Notifier
-	ConnectionsBusy                                               func() bool
-	CopyMark, PinMark, CloseMark, ScreenshotMark, TranslationMark *ui.SVG
+	Service                                                                           *translate.Translate
+	QRHistory                                                                         *translate.QRHistoryStore
+	Clipboard                                                                         *clipboard.Clipboard
+	Screenshot                                                                        domain.ScreenshotDevice
+	RegionCapture                                                                     RegionCapture
+	Shortcuts                                                                         ShortcutRegistrar
+	Host                                                                              presentation.Host
+	Dark                                                                              func() bool
+	Notifier                                                                          Notifier
+	ConnectionsBusy                                                                   func() bool
+	CopyMark, PinMark, CloseMark, ScreenshotMark, TranslationMark                     *ui.SVG
+	QRMark, QRLinkMark, QRWiFiMark, QRShieldMark, QRMailMark, QRPhoneMark, QRTextMark *ui.SVG
 }
 
 func New(config Config) *State {
-	s := &State{translate: config.Service, qrHistory: config.QRHistory, clipboard: config.Clipboard, screenshot: config.Screenshot, regionCapture: config.RegionCapture, shortcuts: config.Shortcuts, host: config.Host, dark: config.Dark, notifier: config.Notifier, connectionsBusy: config.ConnectionsBusy, copyMark: config.CopyMark, pinMark: config.PinMark, closeMark: config.CloseMark, screenshotMark: config.ScreenshotMark, translationMark: config.TranslationMark, qrDecode: kit.DecodeQRCodePNG, selectionGranted: true}
+	s := &State{translate: config.Service, qrHistory: config.QRHistory, clipboard: config.Clipboard, screenshot: config.Screenshot, regionCapture: config.RegionCapture, shortcuts: config.Shortcuts, host: config.Host, dark: config.Dark, notifier: config.Notifier, connectionsBusy: config.ConnectionsBusy, copyMark: config.CopyMark, pinMark: config.PinMark, closeMark: config.CloseMark, screenshotMark: config.ScreenshotMark, translationMark: config.TranslationMark, qrMark: config.QRMark, qrLinkMark: config.QRLinkMark, qrWiFiMark: config.QRWiFiMark, qrShieldMark: config.QRShieldMark, qrMailMark: config.QRMailMark, qrPhoneMark: config.QRPhoneMark, qrTextMark: config.QRTextMark, qrDecode: kit.DecodeQRCodePNG, selectionGranted: true}
 	if s.dark == nil {
 		s.dark = func() bool { return false }
 	}

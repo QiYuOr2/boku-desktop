@@ -1,12 +1,1 @@
-<!-- The "translate" mark: the character 文 beside the shape of a language, as
-     the settings window heads its translation section with. It is the same
-     drawing the design gives it, in currentColor, so whoever shows it decides
-     the color. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <path d="m5 8 6 6"/>
-  <path d="m4 14 6-6 2-3"/>
-  <path d="M2 5h12"/>
-  <path d="M7 2h1"/>
-  <path d="m22 22-5-10-5 10"/>
-  <path d="M14 18h6"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.75L9 6"/><path d="M2.75 6L15.25 6"/><path d="M12.5 6C11 9.5 8 13.6 3.25 16.5"/><path d="M5.75 9L11 14.75"/><path d="M12.5 21.25L16.75 11L21 21.25M14.262 17L19.238 17"/></svg>

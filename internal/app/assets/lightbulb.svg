@@ -1,6 +1,1 @@
-<!-- The sticky-note mark for 便签 (flash), drawn in currentColor so the rail
-     and settings sidebar decide the color. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/>
-  <path d="M15 3v4a2 2 0 0 0 2 2h4"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.75 9.6C3.75 7.185 3.75 5.654 4.702 4.702C5.654 3.75 7.185 3.75 9.6 3.75L14.4 3.75C16.815 3.75 18.346 3.75 19.298 4.702C20.25 5.654 20.25 7.185 20.25 9.6L20.25 14.329C20.25 14.606 20.25 14.806 20.181 14.972C20.113 15.137 19.971 15.279 19.776 15.474L15.474 19.776C15.279 19.971 15.137 20.113 14.972 20.181C14.806 20.25 14.606 20.25 14.329 20.25L9.6 20.25C7.185 20.25 5.654 20.25 4.702 19.298C3.75 18.346 3.75 16.815 3.75 14.4Z"/><path d="M15 20.25V17A2 2 0 0 1 17 15H20.25"/><path d="M7.25 8L16.75 8"/><path d="M7.25 12L12.475 12"/></svg>

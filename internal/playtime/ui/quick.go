@@ -46,15 +46,17 @@ func (p *Panel) SetMark(mark *ui.SVG) {
 	p.mark = mark
 }
 
-// Draw 绘制 320pt 托盘浮窗中的游戏时长区块（保留日 / 周 / 月切换，套 QuickBlock）。
+// Draw 绘制 320pt 托盘浮窗中的游戏时长区块（保留日 / 周 / 月切换，采用更紧凑的顶栏留白）。
 // 本系统上不记录数据的记录器不绘制任何内容。
 func (p *Panel) Draw(c *ui.Context, recorder *playtime.Recorder) {
 	if p == nil || recorder == nil || !recorder.Available() {
 		return
 	}
-	presentation.QuickBlock(c, func() {
-		p.drawCompactContent(c, recorder)
-	})
+	ui.Column(c).FillWidth().
+		Padding(float32(8), presentation.QuickEdge, presentation.QuickBottom, presentation.QuickEdge).
+		Children(func() {
+			p.drawCompactContent(c, recorder)
+		})
 }
 
 // DrawFull 绘制无外框的完整游戏时长统计（兼容默认宽卡片模式）。
@@ -65,15 +67,15 @@ func (p *Panel) DrawFull(c *ui.Context, recorder *playtime.Recorder) {
 func (p *Panel) drawCompactContent(c *ui.Context, recorder *playtime.Recorder) {
 	now := time.Now()
 	sessions := recorder.Sessions()
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				p.titleBadge(c)
-				ui.Text(c, "游戏时长").FontSize(presentation.SizeQuickName).FontWeight(600).TextColor(presentation.PanelInk).SingleLine()
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				p.titleBadgeCompact(c)
+				ui.Text(c, "游戏时长").FontSize(presentation.SizeSmall).FontWeight(600).TextColor(presentation.PanelInk).SingleLine()
 				p.controllersRow(c)
 			})
 			ui.Spacer(c)
-			spanSwitch(c, &p.span)
+			spanSwitchCompact(c, &p.span)
 		})
 		switch p.span {
 		case 1:
@@ -87,11 +89,19 @@ func (p *Panel) drawCompactContent(c *ui.Context, recorder *playtime.Recorder) {
 }
 
 func (p *Panel) titleBadge(c *ui.Context) {
+	p.drawTitleBadge(c, 22, 6, 13)
+}
+
+func (p *Panel) titleBadgeCompact(c *ui.Context) {
+	p.drawTitleBadge(c, 18, 5, 11)
+}
+
+func (p *Panel) drawTitleBadge(c *ui.Context, boxSize, radius, iconSize float32) {
 	if p == nil || p.mark == nil {
 		return
 	}
-	ui.Box(c).Size(float32(22), float32(22)).Shrink(0).Radius(float32(6)).Background(presentation.SteamTile).Center().Children(func() {
-		ui.Icon(c, p.mark).Size(float32(13), float32(13)).TextColor(presentation.SteamInk)
+	ui.Box(c).Size(boxSize, boxSize).Shrink(0).Radius(radius).Background(presentation.SteamTile).Center().Children(func() {
+		ui.Icon(c, p.mark).Size(iconSize, iconSize).TextColor(presentation.SteamInk)
 	})
 }
 
@@ -218,12 +228,28 @@ func (p *Panel) SelectedDay() time.Time {
 }
 
 func spanSwitch(c *ui.Context, selected *int) {
+	drawSpanSwitch(c, selected, false)
+}
+
+func spanSwitchCompact(c *ui.Context, selected *int) {
+	drawSpanSwitch(c, selected, true)
+}
+
+func drawSpanSwitch(c *ui.Context, selected *int, compact bool) {
+	trackGap, trackPad, trackRadius := float32(2), float32(2), float32(8)
+	segPadY, segPadX, segRadius := float32(3), float32(10), float32(6)
+	fontSize := float32(presentation.SizeQuickFine)
+	if compact {
+		trackGap, trackPad, trackRadius = 1, 1.5, 6
+		segPadY, segPadX, segRadius = 1.5, 7, 4.5
+		fontSize = presentation.SizeQuickTiny
+	}
 	labels := []string{"日", "周", "月"}
 	parts := ui.SegmentedBase(c, selected, len(labels))
-	parts.Track.Shrink(0).Gap(2).Padding(float32(2)).Radius(float32(8)).Background(presentation.ColorMuted)
+	parts.Track.Shrink(0).Gap(trackGap).Padding(trackPad).Radius(trackRadius).Background(presentation.ColorMuted)
 	parts.Track.Children(func() {
 		for index, label := range labels {
-			segment := parts.Segment(index).Padding(float32(3), float32(10)).Radius(float32(6)).Cursor(ui.CursorPointer)
+			segment := parts.Segment(index).Padding(segPadY, segPadX).Radius(segRadius).Cursor(ui.CursorPointer)
 			ink := presentation.PanelFaint
 			weight := 500
 			if index == *selected {
@@ -240,7 +266,7 @@ func spanSwitch(c *ui.Context, selected *int) {
 				}
 			}
 			segment.Children(func() {
-				ui.Text(c, label).FontSize(presentation.SizeQuickFine).FontWeight(weight).TextColor(ink).SingleLine()
+				ui.Text(c, label).FontSize(fontSize).FontWeight(weight).TextColor(ink).SingleLine()
 			})
 		}
 	})

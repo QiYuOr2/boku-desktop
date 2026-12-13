@@ -2,8 +2,11 @@ package ui
 
 import (
 	"errors"
+	"fmt"
+	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -13,7 +16,12 @@ import (
 	"boku/internal/translate"
 )
 
-const historyMaxWidth = float32(1120)
+const (
+	historyMaxWidth     = float32(1120)
+	historyDefaultWidth = float32(920)
+	historyMasonryGap   = float32(12)
+	qrMaxPreviewLines   = 4
+)
 
 // HasTranslationHistory 报告是否启用了翻译历史持久化。
 func (s *State) HasTranslationHistory() bool {
@@ -205,10 +213,19 @@ func (s *State) copyHistoryText(key, value string, isQR bool) {
 	})
 }
 
-// TranslationHistoryView 是嵌入主窗口「工具」页的翻译历史视图（单层分组面板 + 极简搜索条）。
+// TranslationHistoryView 是嵌入主窗口「工具」页的翻译历史视图：
+// 沿用翻译浮窗的上下原文/译文对照结构，在宽画布下以 2–3 列瀑布流卡片自然排布。
 func (s *State) TranslationHistoryView(c *ui.Context) {
 	if !s.historyLoaded {
 		s.ReloadTranslationHistory()
+	}
+	entries := s.visibleTranslationHistory()
+	if s.historyErr == nil && len(s.historyEntries) == 0 {
+		historyEmptyCanvas(c, s.translationMark,
+			"还没有翻译历史",
+			"划词或截图翻译后，原文与译文会自动保存在这里",
+			false, nil)
+		return
 	}
 	ui.Scroll(c).Fill().Background(presentation.ColorCanvas).Children(func() {
 		ui.Row(c).
@@ -216,7 +233,12 @@ func (s *State) TranslationHistoryView(c *ui.Context) {
 			Justify(ui.Center).
 			Padding(float32(16), presentation.PageEdge, float32(32), presentation.PageEdge).
 			Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(historyMaxWidth).Gap(float32(16)).Children(func() {
+				c.Key("tr-history-shell")
+				shell := ui.Column(c).FillWidth().MaxWidth(historyMaxWidth).Gap(float32(14))
+				if bounds := shell.Bounds(); bounds.W > 200 {
+					s.historyWidth = bounds.W
+				}
+				shell.Children(func() {
 					if s.historyErr != nil {
 						message := "无法读取翻译历史。"
 						if errors.Is(s.historyErr, translate.ErrHistoryUnreadable) {
@@ -226,24 +248,39 @@ func (s *State) TranslationHistoryView(c *ui.Context) {
 						return
 					}
 
-					historyToolbar(c, &s.historyQuery, "搜索原文或译文", len(s.historyEntries) > 0, s.historyConfirmClr, s.clearTranslationHistory)
+					historyToolbar(c, &s.historyQuery, "搜索原文、译文或引擎",
+						len(entries), len(s.historyEntries),
+						s.historyConfirmClr, s.clearTranslationHistory, s.Refresh)
 
-					entries := s.visibleTranslationHistory()
 					if len(entries) == 0 {
-						title := "还没有翻译历史"
-						if strings.TrimSpace(s.historyQuery) != "" {
-							title = "没有匹配的翻译记录"
-						}
-						presentation.EmptyState(c, title, "", nil)
+						historyEmptyInline(c,
+							"没有匹配的翻译记录",
+							"换个关键词试试，或清空当前搜索",
+							func() {
+								s.historyQuery = ""
+								s.Refresh()
+							})
 						return
 					}
 
-					presentation.SettingsPanel(c, func() {
-						for index, entry := range entries {
-							if index > 0 {
-								presentation.SettingsDivider(c)
-							}
-							s.translationHistoryRow(c, entry, index == 0, index == len(entries)-1)
+					width := s.historyWidth
+					if width <= 200 {
+						width = historyDefaultWidth
+					}
+					cols := translationMasonryColumns(width)
+					colWidth := (width - float32(cols-1)*historyMasonryGap) / float32(cols)
+					buckets := distributeTranslationMasonry(entries, cols, func(entry translate.HistoryEntry) float32 {
+						return estimateTranslationCardHeight(entry, colWidth)
+					})
+
+					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(historyMasonryGap).Children(func() {
+						for colIdx, colEntries := range buckets {
+							c.Key(fmt.Sprintf("tr-masonry-col-%d", colIdx))
+							ui.Column(c).Grow(1).MinWidth(0).Gap(historyMasonryGap).Children(func() {
+								for _, entry := range colEntries {
+									s.translationHistoryCard(c, entry)
+								}
+							})
 						}
 					})
 				})
@@ -251,70 +288,208 @@ func (s *State) TranslationHistoryView(c *ui.Context) {
 	})
 }
 
-func (s *State) translationHistoryRow(c *ui.Context, entry translate.HistoryEntry, first, last bool) {
+func (s *State) translationHistoryCard(c *ui.Context, entry translate.HistoryEntry) {
 	c.Key("tr-hist-" + entry.ID)
 	srcKey := entry.ID + ":src"
 	dstKey := entry.ID + ":dst"
 	copiedSrc := s.historyCopiedKey == srcKey && time.Since(s.historyCopiedAt) < 2*copiedMarkDuration
 	copiedDst := s.historyCopiedKey == dstKey && time.Since(s.historyCopiedAt) < 2*copiedMarkDuration
 
-	tl, tr, br, bl := presentation.PanelRowRadius(first, last)
-	row := ui.Column(c).FillWidth().Padding(float32(16), float32(20)).Gap(float32(8)).Radius(tl, tr, br, bl)
-	hot := row.Hovered() || s.historyConfirmDel == entry.ID || copiedSrc || copiedDst
-	if hot {
-		row = row.Background(presentation.ColorRowAlt)
+	card := ui.Column(c).FillWidth().Clip().Radius(presentation.RadiusPanel)
+	hot := card.Hovered() || s.historyConfirmDel == entry.ID || copiedSrc || copiedDst
+	border := presentation.ColorBorder
+	if copiedSrc || copiedDst {
+		border = presentation.ColorBrand
+	} else if hot {
+		border = presentation.ColorTextMuted.Alpha(0.45)
 	}
-	row.Children(func() {
-		ui.Text(c, entry.SourceText).
-			FontSize(presentation.SizeBody).
-			TextColor(presentation.ColorTextMuted).
-			Wrap()
-		ui.Text(c, entry.TranslatedText).
-			FontSize(presentation.SizeBody).
-			FontWeight(500).
-			TextColor(presentation.ColorText).
-			Wrap()
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-			ui.Text(c, translationHistoryMeta(entry)).
-				FontSize(presentation.SizeSmall).
-				TextColor(presentation.ColorTextFaint).
-				SingleLine()
-			ui.Spacer(c)
-			actions := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(12))
-			if !hot {
-				actions = actions.Opacity(0).PassThrough()
-			}
-			actions.Children(func() {
-				srcLabel, srcColor := "复制原文", presentation.ColorTextMuted
-				if copiedSrc {
-					srcLabel, srcColor = "已复制原文", presentation.ColorBrand
-				}
-				if presentation.TextAction(c, srcLabel, srcColor).Clicked() {
-					s.copyHistoryText(srcKey, entry.SourceText, false)
-				}
-				dstLabel, dstColor := "复制译文", presentation.ColorTextMuted
-				if copiedDst {
-					dstLabel, dstColor = "已复制译文", presentation.ColorBrand
-				}
-				if presentation.TextAction(c, dstLabel, dstColor).Clicked() {
-					s.copyHistoryText(dstKey, entry.TranslatedText, false)
-				}
-				delLabel := "删除"
-				if s.historyConfirmDel == entry.ID {
-					delLabel = "确认删除"
-				}
-				if presentation.TextAction(c, delLabel, presentation.ColorDanger).Clicked() {
-					s.deleteTranslationHistory(entry.ID)
+	card = card.Background(presentation.ColorSurface).Border(1, border)
+
+	footRadius := float32(presentation.RadiusPanel - 1)
+	card.Children(func() {
+		// 上半：原文（弱化墨色，安静衬托译文）。
+		ui.Column(c).FillWidth().Padding(float32(14), float32(16), float32(11), float32(16)).Children(func() {
+			ui.Text(c, entry.SourceText).
+				FillWidth().
+				MinWidth(0).
+				FontSize(float32(13)).
+				LineHeight(1.6).
+				TextColor(presentation.ColorTextMuted).
+				Wrap()
+		})
+
+		ui.Row(c).FillWidth().Height(1).Background(presentation.ColorHairline)
+
+		// 下半：译文（主墨色 + 500 字重，视觉焦点清晰）。
+		ui.Column(c).FillWidth().Padding(float32(11), float32(16), float32(13), float32(16)).Children(func() {
+			ui.Text(c, entry.TranslatedText).
+				FillWidth().
+				MinWidth(0).
+				FontSize(float32(14)).
+				FontWeight(500).
+				LineHeight(1.6).
+				TextColor(presentation.ColorText).
+				Wrap()
+		})
+
+		// 页脚：与翻译浮窗同款的极简单行底条（语言方向/引擎/时间 + 悬停操作）。
+		ui.Row(c).
+			FillWidth().
+			Background(presentation.ColorCardFoot).
+			Radius(0, 0, footRadius, footRadius).
+			BorderWidth(1, 0, 0, 0).
+			BorderColor(presentation.ColorHairline).
+			Padding(float32(8), float32(16)).
+			AlignItems(ui.Center).
+			Gap(float32(8)).
+			Children(func() {
+				ui.Text(c, translationCardFooterMeta(entry)).
+					FontSize(presentation.SizeFine).
+					TextColor(presentation.ColorTextFaint).
+					SingleLine().
+					Grow(1).
+					MinWidth(0)
+
+				if hot {
+					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(10)).Children(func() {
+						srcLabel, srcColor := "原文", presentation.ColorTextMuted
+						if copiedSrc {
+							srcLabel, srcColor = "已复制", presentation.ColorBrand
+						}
+						if presentation.TextAction(c, srcLabel, srcColor).Clicked() {
+							s.copyHistoryText(srcKey, entry.SourceText, false)
+						}
+						dstLabel, dstColor := "译文", presentation.ColorTextMuted
+						if copiedDst {
+							dstLabel, dstColor = "已复制", presentation.ColorBrand
+						}
+						if presentation.TextAction(c, dstLabel, dstColor).Clicked() {
+							s.copyHistoryText(dstKey, entry.TranslatedText, false)
+						}
+						delLabel := "删除"
+						if s.historyConfirmDel == entry.ID {
+							delLabel = "确认删除"
+						}
+						if presentation.TextAction(c, delLabel, presentation.ColorDanger).Clicked() {
+							s.deleteTranslationHistory(entry.ID)
+						}
+					})
+				} else {
+					ui.Text(c, formatHistoryTime(entry.CreatedAt)).
+						FontSize(presentation.SizeFine).
+						TextColor(presentation.ColorTextFaint).
+						SingleLine().
+						Shrink(0)
 				}
 			})
-		})
 	})
 }
 
-// QRHistoryView 是嵌入主窗口「工具」页的二维码识别记录视图（单层分组面板 + 极简搜索条）。
+func translationCardFooterMeta(entry translate.HistoryEntry) string {
+	parts := make([]string, 0, 3)
+	if entry.TargetLang != domain.LangUnknown {
+		if entry.SourceLang != domain.LangUnknown {
+			parts = append(parts, langName(entry.SourceLang)+" → "+langName(entry.TargetLang))
+		} else {
+			parts = append(parts, langName(entry.TargetLang))
+		}
+	}
+	if entry.Kind == translate.HistoryKindImage {
+		parts = append(parts, "截图")
+	}
+	if name := strings.TrimSpace(entry.ProviderName); name != "" {
+		parts = append(parts, name)
+	}
+	if len(parts) == 0 {
+		return "翻译"
+	}
+	return strings.Join(parts, " · ")
+}
+
+func translationMasonryColumns(width float32) int {
+	switch {
+	case width >= 980:
+		return 3
+	case width >= 540:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func estimateTranslationCardHeight(entry translate.HistoryEntry, colWidth float32) float32 {
+	const chrome = float32(84)
+	innerW := colWidth - 32
+	if innerW < 140 {
+		innerW = 140
+	}
+	srcLines := estimateWrappedLines(entry.SourceText, innerW, 13)
+	dstLines := estimateWrappedLines(entry.TranslatedText, innerW, 14)
+	return float32(srcLines)*20.8 + float32(dstLines)*22.4 + chrome
+}
+
+func estimateWrappedLines(text string, innerW, fontSize float32) int {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return 1
+	}
+	charsPerLine := max(14, int(innerW/(fontSize*0.85)))
+	lines := 0
+	for _, para := range strings.Split(strings.ReplaceAll(trimmed, "\r\n", "\n"), "\n") {
+		n := utf8.RuneCountInString(para)
+		if n == 0 {
+			lines++
+		} else {
+			lines += (n + charsPerLine - 1) / charsPerLine
+		}
+	}
+	if lines < 1 {
+		return 1
+	}
+	return lines
+}
+
+func distributeTranslationMasonry(entries []translate.HistoryEntry, cols int, heightOf func(translate.HistoryEntry) float32) [][]translate.HistoryEntry {
+	if cols < 1 {
+		cols = 1
+	}
+	buckets := make([][]translate.HistoryEntry, cols)
+	heights := make([]float32, cols)
+	for _, entry := range entries {
+		best := 0
+		for i := 1; i < cols; i++ {
+			if heights[i] < heights[best] {
+				best = i
+			}
+		}
+		buckets[best] = append(buckets[best], entry)
+		h := float32(130)
+		if heightOf != nil {
+			h = heightOf(entry)
+		}
+		heights[best] += h + historyMasonryGap
+	}
+	return buckets
+}
+
+// QRHistoryView 是嵌入主窗口「工具」页的二维码识别记录视图：
+// 与同级「剪贴板历史」完全统一的 3 列单层卡片语法（内容优先 + 底部极简元信息行），
+// 对链接、Wi-Fi、验证器、邮箱等格式做人性化提炼，而非直接堆叠原始协议串和彩色标签。
 func (s *State) QRHistoryView(c *ui.Context) {
 	if !s.qrLoaded {
 		s.ReloadQRHistory()
+	}
+	entries := s.visibleQRHistory()
+	if s.qrErr == nil && len(s.qrEntries) == 0 {
+		emptyMark := s.qrMark
+		if emptyMark == nil {
+			emptyMark = s.screenshotMark
+		}
+		historyEmptyCanvas(c, emptyMark,
+			"还没有二维码记录",
+			"截图识别屏幕上的二维码后，记录会整理在这里",
+			false, nil)
+		return
 	}
 	ui.Scroll(c).Fill().Background(presentation.ColorCanvas).Children(func() {
 		ui.Row(c).
@@ -322,7 +497,12 @@ func (s *State) QRHistoryView(c *ui.Context) {
 			Justify(ui.Center).
 			Padding(float32(16), presentation.PageEdge, float32(32), presentation.PageEdge).
 			Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(historyMaxWidth).Gap(float32(16)).Children(func() {
+				c.Key("qr-history-shell")
+				shell := ui.Column(c).FillWidth().MaxWidth(historyMaxWidth).Gap(float32(14))
+				if bounds := shell.Bounds(); bounds.W > 200 {
+					s.qrWidth = bounds.W
+				}
+				shell.Children(func() {
 					if s.qrErr != nil {
 						message := "无法读取二维码记录。"
 						if errors.Is(s.qrErr, translate.ErrQRHistoryUnreadable) {
@@ -332,24 +512,39 @@ func (s *State) QRHistoryView(c *ui.Context) {
 						return
 					}
 
-					historyToolbar(c, &s.qrQuery, "搜索二维码内容", len(s.qrEntries) > 0, s.qrConfirmClr, s.clearQRHistory)
+					historyToolbar(c, &s.qrQuery, "搜索二维码内容",
+						len(entries), len(s.qrEntries),
+						s.qrConfirmClr, s.clearQRHistory, s.Refresh)
 
-					entries := s.visibleQRHistory()
 					if len(entries) == 0 {
-						title := "还没有二维码记录"
-						if strings.TrimSpace(s.qrQuery) != "" {
-							title = "没有匹配的二维码记录"
-						}
-						presentation.EmptyState(c, title, "", nil)
+						historyEmptyInline(c,
+							"没有匹配的二维码记录",
+							"换个关键词试试，或清空当前搜索",
+							func() {
+								s.qrQuery = ""
+								s.Refresh()
+							})
 						return
 					}
 
-					presentation.SettingsPanel(c, func() {
-						for index, entry := range entries {
-							if index > 0 {
-								presentation.SettingsDivider(c)
-							}
-							s.qrHistoryRow(c, entry, index == 0, index == len(entries)-1)
+					width := s.qrWidth
+					if width <= 200 {
+						width = historyDefaultWidth
+					}
+					cols := qrMasonryColumns(width)
+					colWidth := (width - float32(cols-1)*historyMasonryGap) / float32(cols)
+					buckets := distributeQRMasonry(entries, cols, func(entry translate.QREntry) float32 {
+						return estimateQRCardHeight(entry, colWidth)
+					})
+
+					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(historyMasonryGap).Children(func() {
+						for colIdx, colEntries := range buckets {
+							c.Key(fmt.Sprintf("qr-masonry-col-%d", colIdx))
+							ui.Column(c).Grow(1).MinWidth(0).Gap(historyMasonryGap).Children(func() {
+								for _, entry := range colEntries {
+									s.qrHistoryCard(c, entry)
+								}
+							})
 						}
 					})
 				})
@@ -357,79 +552,402 @@ func (s *State) QRHistoryView(c *ui.Context) {
 	})
 }
 
-func (s *State) qrHistoryRow(c *ui.Context, entry translate.QREntry, first, last bool) {
+type qrPayloadInfo struct {
+	kind      string
+	primary   string
+	secondary string
+	isURL     bool
+}
+
+func classifyQRPayload(text string) qrPayloadInfo {
+	trimmed := strings.TrimSpace(text)
+	lower := strings.ToLower(trimmed)
+	switch {
+	case isHTTPURL(trimmed):
+		u, err := url.Parse(trimmed)
+		if err == nil && u.Host != "" {
+			pathPart := strings.TrimSuffix(u.Path, "/")
+			if u.Fragment != "" {
+				pathPart += "#" + u.Fragment
+			}
+			if u.RawQuery != "" {
+				pathPart += "?" + u.RawQuery
+			}
+			return qrPayloadInfo{
+				kind:      "链接",
+				primary:   u.Host,
+				secondary: wrapQRPayload(pathPart),
+				isURL:     true,
+			}
+		}
+		return qrPayloadInfo{
+			kind:    "链接",
+			primary: wrapQRPayload(trimmed),
+			isURL:   true,
+		}
+	case strings.HasPrefix(strings.ToUpper(trimmed), "WIFI:"):
+		ssid, sec := parseWiFiInfo(trimmed)
+		if ssid == "" {
+			ssid = "Wi-Fi 配置"
+		}
+		detail := "无线网络配置"
+		if sec != "" {
+			detail = sec + " · 点击复制完整配置"
+		}
+		return qrPayloadInfo{
+			kind:      "Wi-Fi",
+			primary:   ssid,
+			secondary: detail,
+		}
+	case strings.HasPrefix(lower, "otpauth://"):
+		issuer, account := parseOTPInfo(trimmed)
+		primary := issuer
+		if primary == "" {
+			primary = account
+		}
+		if primary == "" {
+			primary = "二步验证密钥"
+		}
+		secondary := "验证器配置 · 点击复制"
+		if issuer != "" && account != "" && account != issuer {
+			secondary = account
+		}
+		return qrPayloadInfo{
+			kind:      "验证器",
+			primary:   primary,
+			secondary: secondary,
+		}
+	case strings.HasPrefix(lower, "mailto:"):
+		u, err := url.Parse(trimmed)
+		addr := strings.TrimPrefix(trimmed, "mailto:")
+		subj := ""
+		if err == nil {
+			if u.Opaque != "" {
+				addr = u.Opaque
+			}
+			subj = strings.TrimSpace(u.Query().Get("subject"))
+		}
+		return qrPayloadInfo{
+			kind:      "邮箱",
+			primary:   addr,
+			secondary: subj,
+		}
+	case strings.HasPrefix(lower, "tel:"):
+		return qrPayloadInfo{
+			kind:    "电话",
+			primary: strings.TrimSpace(trimmed[4:]),
+		}
+	default:
+		return qrPayloadInfo{
+			kind:    "文本",
+			primary: wrapQRPayload(trimmed),
+		}
+	}
+}
+
+func parseWiFiInfo(raw string) (ssid, security string) {
+	body := raw[len("WIFI:"):]
+	for _, part := range strings.Split(body, ";") {
+		switch {
+		case strings.HasPrefix(part, "S:"):
+			ssid = strings.TrimSpace(part[2:])
+		case strings.HasPrefix(part, "T:"):
+			security = strings.TrimSpace(part[2:])
+		}
+	}
+	return ssid, security
+}
+
+func parseOTPInfo(raw string) (issuer, account string) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", ""
+	}
+	issuer = strings.TrimSpace(u.Query().Get("issuer"))
+	label := strings.Trim(u.Path, "/")
+	if decoded, err := url.PathUnescape(label); err == nil {
+		label = decoded
+	}
+	if idx := strings.Index(label, ":"); idx >= 0 {
+		if issuer == "" {
+			issuer = strings.TrimSpace(label[:idx])
+		}
+		account = strings.TrimSpace(label[idx+1:])
+	} else {
+		account = strings.TrimSpace(label)
+	}
+	return issuer, account
+}
+
+func (s *State) qrHistoryCard(c *ui.Context, entry translate.QREntry) {
 	c.Key("qr-hist-" + entry.ID)
 	copied := s.qrCopiedID == entry.ID && time.Since(s.qrCopiedAt) < 2*copiedMarkDuration
+	info := classifyQRPayload(entry.Text)
 
-	tl, tr, br, bl := presentation.PanelRowRadius(first, last)
-	row := ui.Column(c).FillWidth().Padding(float32(16), float32(20)).Gap(float32(8)).Radius(tl, tr, br, bl)
-	hot := row.Hovered() || s.qrConfirmDel == entry.ID || copied
-	if hot {
-		row = row.Background(presentation.ColorRowAlt)
+	card := ui.Column(c).
+		FillWidth().
+		Clip().
+		Radius(presentation.RadiusPanel).
+		Padding(float32(14), float32(15), float32(12), float32(15)).
+		Gap(float32(12))
+
+	hot := card.Hovered() || s.qrConfirmDel == entry.ID || copied
+	bg := presentation.ColorSurface
+	border := presentation.ColorBorder
+	switch {
+	case copied:
+		bg = presentation.ColorBrandTint
+		border = presentation.ColorBrand
+	case hot:
+		border = presentation.ColorTextMuted.Alpha(0.45)
 	}
-	row.Children(func() {
-		ui.Text(c, entry.Text).
-			FontSize(presentation.SizeBody).
-			FontWeight(500).
-			TextColor(presentation.ColorText).
-			Wrap()
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-			ui.Text(c, formatHistoryTime(entry.DecodedAt)).
-				FontSize(presentation.SizeSmall).
-				TextColor(presentation.ColorTextFaint).
-				SingleLine()
-			ui.Spacer(c)
-			actions := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(12))
-			if !hot {
-				actions = actions.Opacity(0).PassThrough()
-			}
-			actions.Children(func() {
-				if isHTTPURL(entry.Text) {
-					if presentation.TextAction(c, "打开链接", presentation.ColorBrand).Clicked() {
-						c.OpenURL(entry.Text)
-					}
+	card = card.Background(bg).Border(1, border)
+
+	card.Children(func() {
+		// 主内容区：点击直接复制原始内容，视觉层级克制清晰。
+		bodyBtn := ui.ButtonBase(c).
+			Label(entry.Text).
+			FillWidth().
+			MinWidth(0).
+			Clip().
+			Padding(0).
+			Background(ui.Transparent).
+			Cursor(ui.CursorPointer)
+		bodyBtn.Children(func() {
+			ui.Column(c).FillWidth().Gap(float32(4)).Children(func() {
+				primaryColor := presentation.ColorText
+				if info.isURL {
+					primaryColor = presentation.ColorBlueInk
 				}
-				copyLabel, copyColor := "复制", presentation.ColorTextMuted
-				if copied {
-					copyLabel, copyColor = "已复制", presentation.ColorBrand
+				primaryWeight := 500
+				if info.kind == "文本" {
+					primaryWeight = 400
 				}
-				if presentation.TextAction(c, copyLabel, copyColor).Clicked() {
-					s.copyHistoryText(entry.ID, entry.Text, true)
-				}
-				delLabel := "删除"
-				if s.qrConfirmDel == entry.ID {
-					delLabel = "确认删除"
-				}
-				if presentation.TextAction(c, delLabel, presentation.ColorDanger).Clicked() {
-					s.deleteQRHistory(entry.ID)
+				ui.Text(c, info.primary).
+					FillWidth().
+					MinWidth(0).
+					FontSize(float32(13.5)).
+					FontWeight(primaryWeight).
+					LineHeight(1.5).
+					TextColor(primaryColor).
+					Wrap().
+					MaxLines(qrMaxPreviewLines)
+				if info.secondary != "" {
+					ui.Text(c, info.secondary).
+						FillWidth().
+						MinWidth(0).
+						FontSize(float32(12)).
+						LineHeight(1.45).
+						TextColor(presentation.ColorTextMuted).
+						Wrap().
+						MaxLines(2)
 				}
 			})
+		})
+		if bodyBtn.Clicked() {
+			s.copyHistoryText(entry.ID, entry.Text, true)
+		}
+
+		// 底行：与剪贴板历史一致的 20×20 图标小块 + 类型标签 + 时间/悬停操作。
+		iconBg, iconInk, mark := s.qrKindTint(info.kind)
+		if copied {
+			iconBg = presentation.ColorBrandTintStrong
+			iconInk = presentation.ColorBrand
+		}
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+			if mark != nil {
+				ui.Box(c).Size(float32(20), float32(20)).Shrink(0).Radius(float32(6)).Background(iconBg).Center().Children(func() {
+					ui.Icon(c, mark).Size(float32(12), float32(12)).TextColor(iconInk)
+				})
+			}
+			ui.Text(c, info.kind).
+				FontSize(presentation.SizeFine).
+				FontWeight(500).
+				TextColor(iconInk).
+				SingleLine().
+				Shrink(0)
+			ui.Spacer(c)
+			if hot {
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(10)).Children(func() {
+					if info.isURL {
+						if presentation.TextAction(c, "打开", presentation.ColorBrand).Clicked() {
+							c.OpenURL(strings.TrimSpace(entry.Text))
+						}
+					}
+					copyLabel, copyColor := "复制", presentation.ColorTextMuted
+					if copied {
+						copyLabel, copyColor = "已复制", presentation.ColorBrand
+					}
+					if presentation.TextAction(c, copyLabel, copyColor).Clicked() {
+						s.copyHistoryText(entry.ID, entry.Text, true)
+					}
+					delLabel := "删除"
+					if s.qrConfirmDel == entry.ID {
+						delLabel = "确认删除"
+					}
+					if presentation.TextAction(c, delLabel, presentation.ColorDanger).Clicked() {
+						s.deleteQRHistory(entry.ID)
+					}
+				})
+			} else {
+				ui.Text(c, formatHistoryTime(entry.DecodedAt)).
+					FontSize(presentation.SizeFine).
+					TextColor(presentation.ColorTextFaint).
+					SingleLine().
+					Shrink(0)
+			}
 		})
 	})
 }
 
-func historyToolbar(c *ui.Context, query *string, placeholder string, hasEntries, confirmClear bool, onClear func()) {
+func (s *State) qrKindTint(kind string) (bg, ink ui.Color, mark *ui.SVG) {
+	alpha := float32(0.10)
+	if s.dark != nil && s.dark() {
+		alpha = 0.18
+	}
+	switch kind {
+	case "链接":
+		return presentation.ColorBlueInk.Alpha(alpha), presentation.ColorBlueInk, s.qrLinkMark
+	case "Wi-Fi":
+		return presentation.ColorEmeraldInk.Alpha(alpha), presentation.ColorEmeraldInk, s.qrWiFiMark
+	case "验证器":
+		return presentation.ColorVioletInk.Alpha(alpha), presentation.ColorVioletInk, s.qrShieldMark
+	case "邮箱":
+		return presentation.ColorAmberInk.Alpha(alpha), presentation.ColorAmberInk, s.qrMailMark
+	case "电话":
+		return presentation.ColorSkyInk.Alpha(alpha), presentation.ColorSkyInk, s.qrPhoneMark
+	default:
+		return presentation.ColorMuted, presentation.ColorTextMuted, s.qrTextMark
+	}
+}
+
+// wrapQRPayload 为无空格的长串在标点与定长处插入零宽断点，防止在三列卡片内溢出。
+func wrapQRPayload(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(trimmed) + 16)
+	run := 0
+	for _, r := range trimmed {
+		b.WriteRune(r)
+		switch r {
+		case ' ', '\t', '\n':
+			run = 0
+		case '/', '?', '&', '=', ';', ':', '#':
+			b.WriteRune('\u200b')
+			run = 0
+		default:
+			run++
+			if run >= 20 {
+				b.WriteRune('\u200b')
+				run = 0
+			}
+		}
+	}
+	return b.String()
+}
+
+func qrMasonryColumns(width float32) int {
+	switch {
+	case width >= 760:
+		return 3
+	case width >= 480:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func estimateQRCardHeight(entry translate.QREntry, colWidth float32) float32 {
+	const chrome = float32(58)
+	info := classifyQRPayload(entry.Text)
+	innerW := colWidth - 30
+	if innerW < 120 {
+		innerW = 120
+	}
+	lines := estimateWrappedLines(info.primary, innerW, 13.5)
+	if lines > qrMaxPreviewLines {
+		lines = qrMaxPreviewLines
+	}
+	h := float32(lines)*20 + chrome
+	if info.secondary != "" {
+		secLines := min(2, estimateWrappedLines(info.secondary, innerW, 12))
+		h += float32(secLines)*18 + 4
+	}
+	return h
+}
+
+func distributeQRMasonry(entries []translate.QREntry, cols int, heightOf func(translate.QREntry) float32) [][]translate.QREntry {
+	if cols < 1 {
+		cols = 1
+	}
+	buckets := make([][]translate.QREntry, cols)
+	heights := make([]float32, cols)
+	for _, entry := range entries {
+		best := 0
+		for i := 1; i < cols; i++ {
+			if heights[i] < heights[best] {
+				best = i
+			}
+		}
+		buckets[best] = append(buckets[best], entry)
+		h := float32(96)
+		if heightOf != nil {
+			h = heightOf(entry)
+		}
+		heights[best] += h + historyMasonryGap
+	}
+	return buckets
+}
+
+func historyToolbar(c *ui.Context, query *string, placeholder string, visibleCount, totalCount int, confirmClear bool, onClear, onRefresh func()) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(12)).Children(func() {
-		ui.Column(c).
-			Grow(1).
+		ui.Row(c).
+			Width(float32(280)).
+			Height(float32(34)).
 			Background(presentation.ColorSurface).
 			Border(1, presentation.ColorBorder).
 			Radius(presentation.RadiusField).
+			Padding(0, float32(10), 0, float32(12)).
+			AlignItems(ui.Center).
+			Gap(float32(6)).
 			Children(func() {
 				ui.TextInput(c, query).
 					Placeholder(placeholder).
 					SingleLine().
-					FillWidth().
-					Height(float32(presentation.HeightControl)).
-					Padding(0, float32(12)).
+					Grow(1).
+					MinWidth(0).
+					Height(float32(32)).
+					Padding(0).
 					Background(ui.Transparent).
 					Border(0, ui.Transparent).
 					FocusRing(false).
 					FontSize(presentation.SizeBody).
 					FixedLineHeight(presentation.InputLineHeight(presentation.SizeBody)).
 					TextColor(presentation.ColorInputValue)
+				if strings.TrimSpace(*query) != "" {
+					if presentation.TextAction(c, "清除", presentation.ColorTextMuted).Clicked() {
+						*query = ""
+						if onRefresh != nil {
+							onRefresh()
+						}
+					}
+				}
 			})
-		if hasEntries {
+		ui.Spacer(c)
+		if totalCount > 0 {
+			summary := fmt.Sprintf("%d 条", totalCount)
+			if strings.TrimSpace(*query) != "" {
+				summary = fmt.Sprintf("%d / %d 条", visibleCount, totalCount)
+			}
+			ui.Text(c, summary).
+				FontSize(presentation.SizeFine).
+				TextColor(presentation.ColorTextFaint).
+				SingleLine().
+				Shrink(0)
+
 			label, ink := "清空", presentation.ColorTextMuted
 			if confirmClear {
 				label, ink = "确认清空", presentation.ColorDanger
@@ -439,6 +957,62 @@ func historyToolbar(c *ui.Context, query *string, placeholder string, hasEntries
 			}
 		}
 	})
+}
+
+func historyEmptyCanvas(c *ui.Context, mark *ui.SVG, title, detail string, showClear bool, onClear func()) {
+	ui.Column(c).
+		Fill().
+		Background(presentation.ColorCanvas).
+		Justify(ui.Center).
+		AlignItems(ui.Center).
+		Padding(float32(24)).
+		Gap(float32(8)).
+		Children(func() {
+			if mark != nil {
+				ui.Icon(c, mark).Size(float32(22), float32(22)).TextColor(presentation.ColorTextFaint)
+			}
+			ui.Text(c, title).
+				FontSize(presentation.SizeSection).
+				FontWeight(500).
+				TextColor(presentation.ColorTextMuted)
+			if detail != "" {
+				ui.Text(c, detail).
+					FontSize(presentation.SizeSmall).
+					TextColor(presentation.ColorTextFaint).
+					TextAlign(ui.Center)
+			}
+			if showClear && onClear != nil {
+				ui.Spacer(c).Height(float32(2)).Shrink(0)
+				if presentation.TextAction(c, "清空搜索", presentation.ColorBrand).Clicked() {
+					onClear()
+				}
+			}
+		})
+}
+
+func historyEmptyInline(c *ui.Context, title, detail string, onClear func()) {
+	ui.Column(c).
+		FillWidth().
+		Padding(float32(64), presentation.PageEdge).
+		AlignItems(ui.Center).
+		Gap(float32(8)).
+		Children(func() {
+			ui.Text(c, title).
+				FontSize(presentation.SizeSection).
+				FontWeight(500).
+				TextColor(presentation.ColorTextMuted)
+			if detail != "" {
+				ui.Text(c, detail).
+					FontSize(presentation.SizeSmall).
+					TextColor(presentation.ColorTextFaint)
+			}
+			if onClear != nil {
+				ui.Spacer(c).Height(float32(2)).Shrink(0)
+				if presentation.TextAction(c, "清空搜索", presentation.ColorBrand).Clicked() {
+					onClear()
+				}
+			}
+		})
 }
 
 func translationHistoryMeta(entry translate.HistoryEntry) string {

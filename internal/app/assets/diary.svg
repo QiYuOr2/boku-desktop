@@ -1,6 +1,1 @@
-<!-- The "diary" mark: an open book, drawn in currentColor so the quick window's
-     footer and the settings sidebar decide the color. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M12 7v14"/>
-  <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8.75A3 3 0 0 1 15 5.75H19.5A1.75 1.75 0 0 1 21.25 7.5V15.5A1.75 1.75 0 0 1 19.5 17.25H15A3 3 0 0 0 12 20.25A3 3 0 0 0 9 17.25H4.5A1.75 1.75 0 0 1 2.75 15.5V7.5A1.75 1.75 0 0 1 4.5 5.75H9A3 3 0 0 1 12 8.75Z"/><path d="M12 8.75L12 20.25"/><path d="M12 8.75A3 3 0 0 1 15 5.75H19.5A1.75 1.75 0 0 1 21.25 7.5V15.5A1.75 1.75 0 0 1 19.5 17.25H15A3 3 0 0 0 12 20.25Z"/><path d="M12 8.75A3 3 0 0 1 15 5.75H19.5A1.75 1.75 0 0 1 21.25 7.5V15.5A1.75 1.75 0 0 1 19.5 17.25H15A3 3 0 0 0 12 20.25Z"/></svg>

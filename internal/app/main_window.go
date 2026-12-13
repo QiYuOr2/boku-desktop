@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"runtime"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	diaryui "boku/internal/diary/ui"
 	"boku/internal/presentation"
 )
 
@@ -72,14 +74,19 @@ func (s *State) openMainPage(page presentation.PageTarget) {
 
 	if !windowExisted {
 		s.syncActivationPolicy()
-		window := mygo.NewWindow(mygo.WindowOptions{
+		opts := mygo.WindowOptions{
 			Title:     appName,
 			Width:     mainWindowWidth,
 			Height:    mainWindowHeight,
 			MinWidth:  mainWindowMinWidth,
 			MinHeight: mainWindowMinHeight,
 			Content:   ui.View(s.mainWindowView),
-		})
+		}
+		if s.usesCustomTitleBar() {
+			opts.TitleBarStyle = mygo.TitleBarHidden
+			opts.HideWindowButtons = true
+		}
+		window := mygo.NewWindow(opts)
 		s.mainWindow = window
 		s.syncActivationPolicy()
 		window.OnFocus(func() {
@@ -255,7 +262,11 @@ func (s *State) mainWindowView(c *ui.Context) {
 	c.Root().Background(presentation.ColorCanvas).Children(func() {
 		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 			primary, bottom := s.mainRailItems()
-			presentation.AppRail(c, s.mainPage, primary, bottom, s.selectMainPage)
+			var brand *ui.Bitmap
+			if s.usesCustomTitleBar() {
+				brand = s.brandBitmap
+			}
+			presentation.AppRailWithBrand(c, s.mainPage, brand, s.usesCustomTitleBar(), primary, bottom, s.selectMainPage)
 			ui.Column(c).Fill().Grow(1).Background(presentation.ColorCanvas).Children(func() {
 				s.activeMainPageView(c)
 			})
@@ -299,15 +310,60 @@ func (s *State) mainRailItems() (primary []presentation.RailItem, bottom []prese
 	return primary, bottom
 }
 
+func (s *State) usesCustomTitleBar() bool {
+	if s.customTitleBarOverride != nil {
+		return *s.customTitleBarOverride
+	}
+	return runtime.GOOS == "windows"
+}
+
+func (s *State) windowCaptionControls(c *ui.Context, withDivider bool) {
+	if !s.usesCustomTitleBar() {
+		return
+	}
+	maximized := s.mainWindow != nil && s.mainWindow.IsMaximized()
+	presentation.WindowCaptionControls(c, presentation.WindowCaptionIcons{
+		Minimize: s.windowMinMark,
+		Maximize: s.windowMaxMark,
+		Restore:  s.windowResMark,
+		Close:    s.windowCloseMark,
+	}, presentation.WindowCaptionActions{
+		Maximized: maximized,
+		OnMinimize: func() {
+			if s.mainWindow != nil {
+				s.mainWindow.Minimize()
+			}
+		},
+		OnToggleMaximize: func() {
+			if s.mainWindow != nil {
+				s.mainWindow.ToggleMaximize()
+			}
+		},
+		OnClose: func() {
+			if s.mainWindow != nil {
+				s.mainWindow.Close()
+			}
+		},
+	}, withDivider)
+}
+
 func (s *State) activeMainPageView(c *ui.Context) {
 	switch s.mainPage {
 	case presentation.PageDiary:
 		if s.diaryUI != nil {
+			if s.usesCustomTitleBar() {
+				s.diaryWithTitleBar(c)
+				return
+			}
 			s.diaryUI.PageView(c)
 			return
 		}
 	case presentation.PageFlash:
 		if s.flashUI != nil {
+			if s.usesCustomTitleBar() {
+				s.flashWithTitleBar(c)
+				return
+			}
 			s.flashUI.PageView(c)
 			return
 		}
@@ -319,4 +375,63 @@ func (s *State) activeMainPageView(c *ui.Context) {
 		return
 	}
 	s.dashboardPageView(c)
+}
+
+// diaryWithTitleBar 在 Windows 自绘标题栏模式下，于日记双栏顶部拼接一条 38px 拖拽条：
+// 左侧 296px 延续日记侧栏底色与分隔线，右侧延续纸面底色并放置窗口控制按钮，不遮挡内容。
+func (s *State) diaryWithTitleBar(c *ui.Context) {
+	sidebarBg, paperBg, ruleColor := diaryui.TitleBarColors(s.dark)
+	ui.Column(c).Fill().Background(paperBg).Children(func() {
+		ui.Row(c).FillWidth().Height(float32(38)).Shrink(0).AlignItems(ui.Stretch).DragWindow().Children(func() {
+			ui.Box(c).
+				Width(float32(296)).
+				FillHeight().
+				Shrink(0).
+				Background(sidebarBg).
+				BorderWidth(0, 1, 0, 0).
+				BorderColor(ruleColor)
+			ui.Row(c).
+				Grow(1).
+				FillHeight().
+				Background(paperBg).
+				Padding(0, float32(16)).
+				AlignItems(ui.Center).
+				Children(func() {
+					ui.Spacer(c)
+					s.windowCaptionControls(c, false)
+				})
+		})
+		ui.Column(c).FillWidth().Grow(1).Children(func() {
+			s.diaryUI.PageView(c)
+		})
+	})
+}
+
+// flashWithTitleBar 在 Windows 自绘标题栏模式下，为便签页提供与看板/设置一致的 54px 顶栏。
+func (s *State) flashWithTitleBar(c *ui.Context) {
+	ui.Column(c).Fill().Background(presentation.ColorCanvas).Children(func() {
+		ui.Row(c).
+			FillWidth().
+			Height(float32(54)).
+			Shrink(0).
+			Background(presentation.ColorSidebar).
+			BorderWidth(0, 0, 1, 0).
+			BorderColor(presentation.ColorBorder).
+			Padding(0, float32(16), 0, presentation.PageEdge).
+			AlignItems(ui.Center).
+			DragWindow().
+			Children(func() {
+				ui.Text(c, "便签").
+					FontSize(float32(16)).
+					FontWeight(600).
+					TextColor(presentation.ColorText).
+					SingleLine().
+					Shrink(0)
+				ui.Spacer(c)
+				s.windowCaptionControls(c, false)
+			})
+		ui.Column(c).FillWidth().Grow(1).Children(func() {
+			s.flashUI.PageView(c)
+		})
+	})
 }

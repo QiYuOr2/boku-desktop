@@ -216,3 +216,9 @@ func openValidatedLink(rawURL string) {
 		_ = mygo.Shell.OpenExternal(clean)
 	}
 }
+
+// TitleBarColors 返回日记页顶部自绘标题栏所需的左右底色与分隔线色，与双栏无缝衔接。
+func TitleBarColors(dark bool) (sidebar, paper, rule ui.Color) {
+	p := paletteFor(dark)
+	return p.sidebar, p.paper, p.rule
+}
