@@ -11,16 +11,20 @@ import (
 	"time"
 )
 
-func (s *State) detailView(c *ui.Context, p diaryPalette, dark bool) {
+func (s *State) detailView(c *ui.Context, p diaryPalette, dark, compactTop bool) {
 	entry := s.currentEntry
 	if entry == nil {
 		s.BackToTimeline()
 		return
 	}
+	barTop := float32(12)
+	if compactTop {
+		barTop = 6
+	}
 	ui.Column(c).Fill().Children(func() {
 		// 详情页顶栏。
 		ui.Row(c).FillWidth().Shrink(0).
-			Padding(12, 24, 12, 24).
+			Padding(barTop, 24, 12, 24).
 			BorderWidth(0, 0, 1, 0).
 			BorderColor(p.rule).
 			AlignItems(ui.Center).

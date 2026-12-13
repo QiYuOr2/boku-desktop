@@ -105,7 +105,7 @@ func (s *ViewModel) renderHeader(c *ui.Context, heading string, updates []Subjec
 	}
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(float32(7)).Children(func() {
-			ui.Icon(c, s.design.Mark).Size(float32(14), float32(14)).Shrink(0).TextColor(presentation.AnimeAccent.Ink)
+			s.design.QuickTile(c, s.design.Mark, presentation.AnimeAccent.Tile, presentation.AnimeAccent.TileInk)
 			ui.Text(c, heading).FontSize(s.design.SizeQuickName).FontWeight(600).TextColor(s.design.PanelInk).SingleLine()
 		})
 		ui.Spacer(c)

@@ -9,11 +9,15 @@ import (
 	"boku/internal/presentation"
 )
 
-func (s *State) editorView(c *ui.Context, p diaryPalette, dark bool) {
+func (s *State) editorView(c *ui.Context, p diaryPalette, dark, compactTop bool) {
+	barTop := float32(12)
+	if compactTop {
+		barTop = 6
+	}
 	ui.Column(c).Fill().Children(func() {
 		// 顶部工具栏。
 		ui.Row(c).FillWidth().Shrink(0).
-			Padding(12, 24, 12, 24).
+			Padding(barTop, 24, 12, 24).
 			BorderWidth(0, 0, 1, 0).
 			BorderColor(p.rule).
 			AlignItems(ui.Center).

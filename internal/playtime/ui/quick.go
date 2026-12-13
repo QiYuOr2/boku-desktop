@@ -69,7 +69,7 @@ func (p *Panel) drawCompactContent(c *ui.Context, recorder *playtime.Recorder) {
 	sessions := recorder.Sessions()
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 				p.titleBadgeCompact(c)
 				ui.Text(c, "游戏时长").FontSize(presentation.SizeSmall).FontWeight(600).TextColor(presentation.PanelInk).SingleLine()
 				p.controllersRow(c)
@@ -89,11 +89,11 @@ func (p *Panel) drawCompactContent(c *ui.Context, recorder *playtime.Recorder) {
 }
 
 func (p *Panel) titleBadge(c *ui.Context) {
-	p.drawTitleBadge(c, 22, 6, 13)
+	p.drawTitleBadge(c, presentation.QuickTileSize, 6, presentation.QuickMarkSize)
 }
 
 func (p *Panel) titleBadgeCompact(c *ui.Context) {
-	p.drawTitleBadge(c, 18, 5, 11)
+	p.drawTitleBadge(c, presentation.QuickTileSize, 6, presentation.QuickMarkSize)
 }
 
 func (p *Panel) drawTitleBadge(c *ui.Context, boxSize, radius, iconSize float32) {

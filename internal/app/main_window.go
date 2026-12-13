@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	diaryui "boku/internal/diary/ui"
 	"boku/internal/presentation"
 )
 
@@ -377,33 +376,11 @@ func (s *State) activeMainPageView(c *ui.Context) {
 	s.dashboardPageView(c)
 }
 
-// diaryWithTitleBar 在 Windows 自绘标题栏模式下，于日记双栏顶部拼接一条 38px 拖拽条：
-// 左侧 296px 延续日记侧栏底色与分隔线，右侧延续纸面底色并放置窗口控制按钮，不遮挡内容。
+// diaryWithTitleBar 在 Windows 自绘标题栏模式下渲染日记双栏：
+// 左侧边栏直接顶齐窗口顶部，窗口控制按钮仅落在右侧栏顶部紧凑拖拽区。
 func (s *State) diaryWithTitleBar(c *ui.Context) {
-	sidebarBg, paperBg, ruleColor := diaryui.TitleBarColors(s.dark)
-	ui.Column(c).Fill().Background(paperBg).Children(func() {
-		ui.Row(c).FillWidth().Height(float32(38)).Shrink(0).AlignItems(ui.Stretch).DragWindow().Children(func() {
-			ui.Box(c).
-				Width(float32(296)).
-				FillHeight().
-				Shrink(0).
-				Background(sidebarBg).
-				BorderWidth(0, 1, 0, 0).
-				BorderColor(ruleColor)
-			ui.Row(c).
-				Grow(1).
-				FillHeight().
-				Background(paperBg).
-				Padding(0, float32(16)).
-				AlignItems(ui.Center).
-				Children(func() {
-					ui.Spacer(c)
-					s.windowCaptionControls(c, false)
-				})
-		})
-		ui.Column(c).FillWidth().Grow(1).Children(func() {
-			s.diaryUI.PageView(c)
-		})
+	s.diaryUI.PageViewWithCaption(c, func(c *ui.Context) {
+		s.windowCaptionControls(c, false)
 	})
 }
 
