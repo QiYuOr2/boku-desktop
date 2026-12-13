@@ -12,6 +12,8 @@ import (
 	"boku/internal/presentation"
 )
 
+const flashCopiedDuration = 2 * time.Second
+
 // State 管理捕获栏、历史与快捷键行。窗口留在 shell；这里只决定显示什么、
 // 以及点击做什么。
 type State struct {
@@ -38,6 +40,9 @@ type State struct {
 	shortcutOn    bool
 	recording     bool
 	confirmDelete string
+	copiedID      string
+	copiedAt      time.Time
+	boardWidth    float32
 	closeMark     *ui.SVG
 	commandMark   *ui.SVG
 	returnMark    *ui.SVG
@@ -95,6 +100,7 @@ func (s *State) OnEnter() { s.Reload() }
 // OnLeave 在切离闪念页或关闭主窗口时清理临时删除确认与提示态。
 func (s *State) OnLeave() {
 	s.confirmDelete = ""
+	s.copiedID = ""
 	s.notice = ""
 	s.noticeWarn = false
 	s.focusDraft = false
@@ -244,13 +250,24 @@ func (s *State) remove(id string) {
 	s.host.Refresh()
 }
 
-func (s *State) copy(text string) {
-	if strings.TrimSpace(text) == "" || s.copyText == nil {
+func (s *State) copyEntry(entry flash.Entry) {
+	if strings.TrimSpace(entry.Text) == "" || s.copyText == nil {
 		s.setNotice("没有可复制的文字", true)
 		return
 	}
-	s.copyText(text)
-	s.setNotice("已复制", false)
+	s.copyText(entry.Text)
+	s.copiedID = entry.ID
+	s.copiedAt = time.Now()
+	s.host.Refresh()
+	id := entry.ID
+	time.AfterFunc(flashCopiedDuration, func() {
+		s.host.OnMain(func() {
+			if s.copiedID == id && time.Since(s.copiedAt) >= flashCopiedDuration {
+				s.copiedID = ""
+				s.host.Refresh()
+			}
+		})
+	})
 }
 
 func (s *State) visible() []flash.Entry {
@@ -271,5 +288,13 @@ func when(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.Local().Format("01-02 15:04")
+	local := t.Local()
+	now := time.Now()
+	if local.Year() == now.Year() && local.YearDay() == now.YearDay() {
+		return local.Format("15:04")
+	}
+	if local.Year() == now.Year() {
+		return local.Format("01-02 15:04")
+	}
+	return local.Format("2006-01-02 15:04")
 }

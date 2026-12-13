@@ -313,32 +313,40 @@ func (s *State) sectionInView(c *ui.Context, sections []settingsSectionBox, body
 }
 
 func (s *State) settingsTopTabs(c *ui.Context) {
-	ui.Row(c).
+	rightPad := float32(presentation.PageEdge)
+	if s.usesCustomTitleBar() {
+		rightPad = 16
+	}
+	row := ui.Row(c).
 		FillWidth().
 		Height(float32(54)).
 		Shrink(0).
 		Background(presentation.ColorSidebar).
 		BorderWidth(0, 0, 1, 0).
 		BorderColor(presentation.ColorBorder).
-		Padding(0, presentation.PageEdge).
+		Padding(0, rightPad, 0, presentation.PageEdge).
 		AlignItems(ui.Center).
-		Gap(float32(24)).
-		Children(func() {
-			ui.Text(c, "设置").
-				FontSize(float32(16)).
-				FontWeight(600).
-				TextColor(presentation.ColorText).
-				SingleLine().
-				Shrink(0)
-			ui.Row(c).FillHeight().AlignItems(ui.Stretch).Gap(float32(4)).Children(func() {
-				for _, tab := range settingsTabs {
-					if s.settingsTabButton(c, tab, s.settingsTab == tab.kind) {
-						s.selectSettingsTab(tab.kind)
-					}
+		Gap(float32(24))
+	if s.usesCustomTitleBar() {
+		row.DragWindow()
+	}
+	row.Children(func() {
+		ui.Text(c, "设置").
+			FontSize(float32(16)).
+			FontWeight(600).
+			TextColor(presentation.ColorText).
+			SingleLine().
+			Shrink(0)
+		ui.Row(c).FillHeight().AlignItems(ui.Stretch).Gap(float32(4)).Children(func() {
+			for _, tab := range settingsTabs {
+				if s.settingsTabButton(c, tab, s.settingsTab == tab.kind) {
+					s.selectSettingsTab(tab.kind)
 				}
-			})
-			ui.Spacer(c)
+			}
 		})
+		ui.Spacer(c)
+		s.windowCaptionControls(c, false)
+	})
 }
 
 func (s *State) settingsTabButton(c *ui.Context, tab settingsTabDef, selected bool) bool {

@@ -153,3 +153,43 @@ func (*fakeSecretStore) Meta(context.Context, string) (domain.SecretMeta, error)
 func (*fakeSecretStore) Unlock(context.Context, string) error { return nil }
 func (*fakeSecretStore) Lock()                                {}
 func (*fakeSecretStore) Unlocked() bool                       { return true }
+
+func TestQRPayloadClassificationAndMasonry(t *testing.T) {
+	urlInfo := classifyQRPayload("https://github.com/QiYuOr2/boku/pull/121")
+	if urlInfo.kind != "链接" || urlInfo.primary != "github.com" || !urlInfo.isURL {
+		t.Fatalf("unexpected url classification: %+v", urlInfo)
+	}
+	wifiInfo := classifyQRPayload("WIFI:T:WPA;S:Studio_5G;P:secret;;")
+	if wifiInfo.kind != "Wi-Fi" || wifiInfo.primary != "Studio_5G" || wifiInfo.isURL {
+		t.Fatalf("unexpected wifi classification: %+v", wifiInfo)
+	}
+	otpInfo := classifyQRPayload("otpauth://totp/GitHub:QiYuOr2?secret=ABC&issuer=GitHub")
+	if otpInfo.kind != "验证器" || otpInfo.primary != "GitHub" || otpInfo.secondary != "QiYuOr2" {
+		t.Fatalf("unexpected otp classification: %+v", otpInfo)
+	}
+	plainInfo := classifyQRPayload("访客签入码 8492")
+	if plainInfo.kind != "文本" || plainInfo.primary != "访客签入码 8492" {
+		t.Fatalf("unexpected plain classification: %+v", plainInfo)
+	}
+
+	wrapped := wrapQRPayload("WIFI:T:WPA;S:Studio_5G;P:ceramic2026;;")
+	if wrapped == "WIFI:T:WPA;S:Studio_5G;P:ceramic2026;;" {
+		t.Fatalf("expected zero-width break points to be inserted")
+	}
+
+	if got := translationMasonryColumns(1020); got != 3 {
+		t.Fatalf("translation width 1020 cols = %d, want 3", got)
+	}
+	if got := translationMasonryColumns(820); got != 2 {
+		t.Fatalf("translation width 820 cols = %d, want 2", got)
+	}
+	if got := qrMasonryColumns(900); got != 3 {
+		t.Fatalf("width 900 cols = %d, want 3", got)
+	}
+	if got := qrMasonryColumns(600); got != 2 {
+		t.Fatalf("width 600 cols = %d, want 2", got)
+	}
+	if got := qrMasonryColumns(360); got != 1 {
+		t.Fatalf("width 360 cols = %d, want 1", got)
+	}
+}

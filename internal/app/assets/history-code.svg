@@ -1,7 +1,1 @@
-<!-- The "code" mark: angle brackets, as the clipboard history draws for a copy
-     that reads as code. It is drawn in currentColor, so whoever shows it
-     decides the color. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <polyline points="16 18 22 12 16 6"/>
-  <polyline points="8 6 2 12 8 18"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7L3 12L7.5 17"/><path d="M13 4L11 20"/><path d="M16.5 7L21 12L16.5 17"/></svg>

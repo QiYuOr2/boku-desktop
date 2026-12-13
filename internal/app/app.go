@@ -208,15 +208,16 @@ type State struct {
 	trayIcon   []byte
 	appIcon    *ui.Bitmap
 	appIcons
-	tray              *mygo.Tray
-	panel             *mygo.Window
-	panelPopover      bool
-	panelInjectedDark bool
-	mainWindow        *mygo.Window
-	mainPage          presentation.PageTarget
-	flashCapture      *mygo.Window
-	ownServices       func() error
-	panelStatus       string
+	tray                   *mygo.Tray
+	panel                  *mygo.Window
+	panelPopover           bool
+	panelInjectedDark      bool
+	mainWindow             *mygo.Window
+	mainPage               presentation.PageTarget
+	customTitleBarOverride *bool
+	flashCapture           *mygo.Window
+	ownServices            func() error
+	panelStatus            string
 	settingsNavState
 	dataDir       string
 	dataDirLoaded bool
@@ -327,6 +328,13 @@ func (s *State) initFeatureUIs(deps Deps) {
 		CloseMark:       s.closeMark,
 		ScreenshotMark:  s.screenshotMark,
 		TranslationMark: s.translationMark,
+		QRMark:          s.qrMark,
+		QRLinkMark:      s.historyLink,
+		QRWiFiMark:      s.qrWiFiMark,
+		QRShieldMark:    s.qrShieldMark,
+		QRMailMark:      s.qrMailMark,
+		QRPhoneMark:     s.qrPhoneMark,
+		QRTextMark:      s.historyText,
 	})
 	s.panelUI = panelui.New(deps.Panels, s.featureHost(), s.openSettings, s.deepseekMark, s.codexMark, s.grokMark, s.gaugeMark, s.refreshMark)
 	s.preferencesUI = preferencesui.New(deps.Autostart, s.featureHost())

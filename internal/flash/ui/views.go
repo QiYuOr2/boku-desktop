@@ -2,13 +2,22 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
 	"boku/internal/flash"
 	"boku/internal/presentation"
+)
+
+const (
+	flashMaxWidth      = float32(1120)
+	flashBoardGap      = float32(12)
+	flashDefaultBoardW = float32(920)
 )
 
 // CaptureView 是捕获卡片，沿用翻译卡片的结构。
@@ -77,12 +86,12 @@ func (s *State) CaptureView(c *ui.Context) {
 	})
 }
 
-// smallPrimary 是捕获页脚的按钮。label 只供辅助技术读取；文字是子元素，
+// smallPrimary 是捕获页脚与便签保存的按钮。label 只供辅助技术读取；文字是子元素，
 // 以便短行不会把它裁掉。
 func smallPrimary(c *ui.Context, label string) ui.Element {
 	b := ui.ButtonBase(c).Label(label).
-		Padding(float32(2), float32(8)).
-		Radius(float32(4)).
+		Padding(float32(4), float32(11)).
+		Radius(float32(6)).
 		Background(presentation.ColorBrand).
 		Shrink(0).
 		Cursor(ui.CursorPointer)
@@ -102,140 +111,212 @@ func smallPrimary(c *ui.Context, label string) ui.Element {
 	return b
 }
 
-// PageView 是可嵌入统一主窗口的闪念页（不调用 c.Root()）：
-// 顶部搜索条与底部输入框收敛在页面容器内，Command/Ctrl+Enter 保存。
+// PageView 是可嵌入统一主窗口的桌面便签页（不调用 c.Root()）：
+// 顶部收敛单行/自适应快速记录条与紧凑搜索框，下方全宽 3 列瀑布流便签卡片，不浪费侧栏空间。
 func (s *State) PageView(c *ui.Context) {
 	c.OnShortcut(ui.Cmd, ui.KeyEnter, s.commit)
 	if ui.Cmd != ui.Ctrl {
 		c.OnShortcut(ui.Ctrl, ui.KeyEnter, s.commit)
 	}
 	c.OnShortcut(0, ui.KeyEscape, s.escape)
-	ui.Box(c).Fill().Background(presentation.ColorCanvas).Children(func() {
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(float32(68), 0, float32(156), 0).Children(func() {
-				if s.loadErr != nil {
-					presentation.Inset(c, func() {
+
+	entries := s.visible()
+	if s.loadErr == nil && len(s.entries) == 0 {
+		s.emptyPageView(c)
+		return
+	}
+
+	ui.Scroll(c).Fill().Background(presentation.ColorCanvas).Children(func() {
+		ui.Row(c).
+			FillWidth().
+			Justify(ui.Center).
+			Padding(float32(16), presentation.PageEdge, float32(32), presentation.PageEdge).
+			Children(func() {
+				c.Key("flash-board-shell")
+				shell := ui.Column(c).FillWidth().MaxWidth(flashMaxWidth).Gap(float32(14))
+				if bounds := shell.Bounds(); bounds.W > 200 {
+					s.boardWidth = bounds.W
+				}
+				shell.Children(func() {
+					if s.loadErr != nil {
 						message := "无法读取便签。"
 						if errors.Is(s.loadErr, flash.ErrUnreadable) {
 							message = "无法读取便签，原文件未被覆盖。"
 						}
 						presentation.Notice(c, presentation.NoteWarning, message)
+						return
+					}
+
+					s.topBar(c, len(entries))
+
+					if len(entries) == 0 {
+						s.emptySearchView(c)
+						return
+					}
+
+					width := s.boardWidth
+					if width <= 200 {
+						width = flashDefaultBoardW
+					}
+					cols := flashMasonryColumns(width)
+					colWidth := (width - float32(cols-1)*flashBoardGap) / float32(cols)
+					buckets := distributeFlashMasonry(entries, cols, func(entry flash.Entry) float32 {
+						return estimateFlashCardHeight(entry, colWidth)
 					})
-					return
-				}
-				entries := s.visible()
-				if len(entries) == 0 {
-					presentation.EmptyState(c, func() string {
-						if strings.TrimSpace(s.query) != "" {
-							return "没有匹配的便签"
-						}
-						return "还没有便签"
-					}(), "", nil)
-					return
-				}
-				presentation.Inset(c, func() {
-					presentation.SettingsPanel(c, func() {
-						for index, entry := range entries {
-							if index > 0 {
-								presentation.SettingsDivider(c)
-							}
-							s.historyRow(c, entry)
+
+					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(flashBoardGap).Children(func() {
+						for colIdx, colEntries := range buckets {
+							c.Key(fmt.Sprintf("flash-col-%d", colIdx))
+							ui.Column(c).Grow(1).MinWidth(0).Gap(flashBoardGap).Children(func() {
+								for _, entry := range colEntries {
+									s.noteCard(c, entry)
+								}
+							})
 						}
 					})
 				})
 			})
-		})
-		if s.loadErr == nil {
-			s.searchCard(c)
-		}
-		s.composer(c)
 	})
 }
 
-func (s *State) searchCard(c *ui.Context) {
-	fieldCard(c).Absolute().Top(float32(14)).Left(presentation.PageEdge).Right(presentation.PageEdge).Children(func() {
-		ui.TextInput(c, &s.query).
-			Placeholder("搜索便签").
-			SingleLine().
-			FillWidth().
-			Height(float32(presentation.HeightControl)).
-			Padding(0, float32(12)).
-			Background(ui.Transparent).
-			Border(0, ui.Transparent).
-			FocusRing(false).
-			FontSize(presentation.SizeBody).
-			FixedLineHeight(presentation.InputLineHeight(presentation.SizeBody)).
-			TextColor(presentation.ColorInputValue)
-	})
-}
-
-func (s *State) historyRow(c *ui.Context, entry flash.Entry) {
-	c.Key(entry.ID)
-	text := entry.Text
-	if text == "" && entry.AudioFileName != "" {
-		text = "（语音，这里还不能播放）"
-	}
-	row := ui.Column(c).FillWidth().Padding(float32(12), presentation.PageEdge).Gap(float32(4))
-	hot := row.Hovered() || s.confirmDelete == entry.ID || s.editingID == entry.ID
-	if hot {
-		row = row.Background(presentation.ColorRowAlt)
-	}
-	row.Children(func() {
-		ui.Text(c, text).FontSize(presentation.SizeBody).TextColor(presentation.ColorTextBody).Wrap()
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-			ui.Text(c, when(entry.CreatedAt)).
-				FontSize(presentation.SizeSmall).
-				TextColor(presentation.ColorTextFaint).
-				SingleLine()
-			ui.Spacer(c)
-			// 指针移开时操作仍留在行里。只在悬停时才放入会改变行高，
-			// 文字跳动，指针就滑出了这一行。
-			actions := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(8))
-			if !hot {
-				actions = actions.Opacity(0).PassThrough()
-			}
-			actions.Children(func() {
-				if presentation.TextAction(c, "编辑", presentation.ColorTextMuted).Clicked() {
-					s.beginEdit(entry)
-				}
-				if presentation.TextAction(c, "复制", presentation.ColorTextMuted).Clicked() {
-					s.copy(entry.Text)
-				}
-				label := "删除"
-				if s.confirmDelete == entry.ID {
-					label = "确认删除"
-				}
-				if presentation.TextAction(c, label, presentation.ColorDanger).Clicked() {
-					s.remove(entry.ID)
-				}
-			})
-		})
-	})
-}
-
-// composer 停在列表底部。是一张设置卡片：页面底色、一条细线、输入框圆角。
-// 在 macOS 上它更贴近窗口，好让圆角顺着窗口的弧度。
-func (s *State) composer(c *ui.Context) {
-	inset, radius := composerChrome()
-	fieldCard(c).Absolute().Left(inset).Right(inset).Bottom(inset).
-		Radius(radius).
-		Padding(float32(10), float32(12)).
-		Gap(float32(6)).
+// emptyPageView 在没有任何便签时，以居中的轻量快速记录条 + 安静文字引导承接，
+// 避免空侧栏或空洞的大白框。
+func (s *State) emptyPageView(c *ui.Context) {
+	ui.Column(c).
+		Fill().
+		Background(presentation.ColorCanvas).
+		Padding(float32(16), presentation.PageEdge, float32(32), presentation.PageEdge).
+		AlignItems(ui.Center).
 		Children(func() {
-			field := ui.TextArea(c, &s.draft).
+			ui.Column(c).FillWidth().MaxWidth(float32(600)).Children(func() {
+				s.composerBar(c)
+			})
+			ui.Column(c).
 				FillWidth().
-				Lines(1, 4).
-				FocusRing(false).
-				Border(0, ui.Transparent).
-				Background(ui.Transparent).
-				FontSize(presentation.SizeBody).
-				TextColor(presentation.ColorInputValue).
-				Placeholder("记一条")
-			field.Bind(&s.draftHandle)
-			if s.focusDraft {
-				s.draftHandle.Focus(c)
-				s.focusDraft = false
+				Grow(1).
+				Justify(ui.Center).
+				AlignItems(ui.Center).
+				Gap(float32(8)).
+				Children(func() {
+					if s.mark != nil {
+						ui.Icon(c, s.mark).Size(float32(22), float32(22)).TextColor(presentation.ColorTextFaint)
+					}
+					ui.Text(c, "还没有便签").
+						FontSize(presentation.SizeSection).
+						FontWeight(500).
+						TextColor(presentation.ColorTextMuted)
+					hint := "在上方随手记一条，保存后会按卡片排布在这里"
+					if acc := strings.TrimSpace(s.accelerator); acc != "" {
+						hint = fmt.Sprintf("在上方随手记一条，或随时按 %s 快速记录", acc)
+					}
+					ui.Text(c, hint).
+						FontSize(presentation.SizeSmall).
+						TextColor(presentation.ColorTextFaint).
+						TextAlign(ui.Center)
+				})
+		})
+}
+
+func (s *State) emptySearchView(c *ui.Context) {
+	ui.Column(c).
+		FillWidth().
+		Padding(float32(64), presentation.PageEdge).
+		AlignItems(ui.Center).
+		Gap(float32(8)).
+		Children(func() {
+			ui.Text(c, "没有匹配的便签").
+				FontSize(presentation.SizeSection).
+				FontWeight(500).
+				TextColor(presentation.ColorTextMuted)
+			ui.Text(c, "换个关键词试试，或清空当前搜索").
+				FontSize(presentation.SizeSmall).
+				TextColor(presentation.ColorTextFaint)
+			ui.Spacer(c).Height(float32(2)).Shrink(0)
+			if presentation.TextAction(c, "清空搜索", presentation.ColorBrand).Clicked() {
+				s.query = ""
+				s.host.Refresh()
 			}
+		})
+}
+
+// topBar 将快速记录条与紧凑搜索框放在同一行，保持 1120px 宽画布呼吸感。
+func (s *State) topBar(c *ui.Context, visibleCount int) {
+	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(float32(12)).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+			s.composerBar(c)
+		})
+		ui.Column(c).Width(float32(240)).Shrink(0).Gap(float32(6)).Children(func() {
+			s.searchBox(c)
+			if strings.TrimSpace(s.query) != "" {
+				ui.Text(c, fmt.Sprintf("匹配 %d / %d 条", visibleCount, len(s.entries))).
+					FontSize(presentation.SizeTiny).
+					TextColor(presentation.ColorTextFaint).
+					SingleLine()
+			}
+		})
+	})
+}
+
+func (s *State) composerBar(c *ui.Context) {
+	editing := s.editingID != ""
+	border := presentation.ColorBorder
+	if editing {
+		border = presentation.ColorBrand
+	}
+	ui.Column(c).
+		FillWidth().
+		Background(presentation.ColorSurface).
+		Border(1, border).
+		Radius(presentation.RadiusPanel).
+		Padding(float32(9), float32(12), float32(9), float32(14)).
+		Gap(float32(8)).
+		Children(func() {
+			if editing {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+					ui.Box(c).Size(float32(6), float32(6)).Radius(999).Background(presentation.ColorBrand).Shrink(0)
+					ui.Text(c, "正在编辑便签").
+						FontSize(presentation.SizeFine).
+						FontWeight(500).
+						TextColor(presentation.ColorBrand).
+						SingleLine()
+					ui.Spacer(c)
+					if presentation.TextAction(c, "取消", presentation.ColorTextMuted).Clicked() {
+						s.clearDraft()
+					}
+				})
+			}
+
+			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(float32(10)).Children(func() {
+				field := ui.TextArea(c, &s.draft).
+					Grow(1).
+					MinWidth(0).
+					Lines(1, 5).
+					MinHeight(float32(24)).
+					Padding(float32(2), 0).
+					FocusRing(false).
+					Border(0, ui.Transparent).
+					Background(ui.Transparent).
+					FontSize(presentation.SizeBody).
+					TextColor(presentation.ColorInputValue).
+					Placeholder("记一条便签…")
+				field.Bind(&s.draftHandle)
+				if s.focusDraft {
+					s.draftHandle.Focus(c)
+					s.focusDraft = false
+				}
+
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+					s.saveKeys(c)
+					saveLabel := "保存"
+					if editing {
+						saveLabel = "更新"
+					}
+					if smallPrimary(c, saveLabel).Clicked() {
+						s.commit()
+					}
+				})
+			})
+
 			if s.notice != "" {
 				kind := presentation.NotePlain
 				if s.noticeWarn {
@@ -243,32 +324,177 @@ func (s *State) composer(c *ui.Context) {
 				}
 				presentation.Notice(c, kind, s.notice)
 			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-				if s.editingID != "" {
-					if presentation.TextAction(c, "取消", presentation.ColorTextMuted).Clicked() {
-						s.clearDraft()
-					}
-				}
-				ui.Spacer(c)
-				s.saveKeys(c)
-				if smallPrimary(c, "保存").Clicked() {
-					s.commit()
-				}
-			})
 		})
 }
 
-// fieldCard 是搜索框与输入框的外框，与设置页给单个服务画的外框一致。
-func fieldCard(c *ui.Context) ui.Element {
-	return ui.Column(c).
+func (s *State) searchBox(c *ui.Context) {
+	ui.Row(c).
+		FillWidth().
+		Height(float32(44)).
 		Background(presentation.ColorSurface).
 		Border(1, presentation.ColorBorder).
-		Radius(presentation.RadiusField)
+		Radius(presentation.RadiusPanel).
+		Padding(0, float32(12)).
+		AlignItems(ui.Center).
+		Gap(float32(6)).
+		Children(func() {
+			ui.TextInput(c, &s.query).
+				Placeholder("搜索便签").
+				SingleLine().
+				Grow(1).
+				MinWidth(0).
+				Height(float32(36)).
+				Padding(0).
+				Background(ui.Transparent).
+				Border(0, ui.Transparent).
+				FocusRing(false).
+				FontSize(presentation.SizeBody).
+				FixedLineHeight(presentation.InputLineHeight(presentation.SizeBody)).
+				TextColor(presentation.ColorInputValue)
+			if strings.TrimSpace(s.query) != "" {
+				if presentation.TextAction(c, "清除", presentation.ColorTextMuted).Clicked() {
+					s.query = ""
+					s.host.Refresh()
+				}
+			}
+		})
 }
 
-// composerChrome 给出输入框相对嵌入页面容器的内缩与圆角半径，不再假设直接贴靠独立窗口四角。
-func composerChrome() (inset, radius float32) {
-	return presentation.PageEdge, presentation.RadiusPanel
+func (s *State) noteCard(c *ui.Context, entry flash.Entry) {
+	c.Key("flash-card-" + entry.ID)
+	editing := s.editingID == entry.ID
+	copied := s.copiedID == entry.ID && time.Since(s.copiedAt) < 2*flashCopiedDuration
+	audioOnly := strings.TrimSpace(entry.Text) == "" && entry.AudioFileName != ""
+
+	card := ui.Column(c).
+		FillWidth().
+		Clip().
+		Radius(presentation.RadiusPanel).
+		Padding(float32(14), float32(15), float32(12), float32(15)).
+		Gap(float32(12))
+
+	hot := card.Hovered() || s.confirmDelete == entry.ID || editing || copied
+	bg := presentation.ColorSurface
+	border := presentation.ColorBorder
+	switch {
+	case editing || copied:
+		bg = presentation.ColorBrandTint
+		border = presentation.ColorBrand
+	case hot:
+		border = presentation.ColorTextMuted.Alpha(0.45)
+	}
+	card = card.Background(bg).Border(1, border)
+
+	card.Children(func() {
+		if audioOnly {
+			ui.Text(c, "语音便签（桌面端暂不支持播放）").
+				FontSize(float32(13)).
+				LineHeight(1.55).
+				TextColor(presentation.ColorTextMuted).
+				Wrap()
+		} else {
+			ui.Text(c, entry.Text).
+				FillWidth().
+				MinWidth(0).
+				FontSize(float32(13.5)).
+				LineHeight(1.6).
+				TextColor(presentation.ColorText).
+				Wrap()
+		}
+
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+			ui.Text(c, when(entry.CreatedAt)).
+				FontSize(presentation.SizeFine).
+				TextColor(presentation.ColorTextFaint).
+				SingleLine()
+			ui.Spacer(c)
+			actions := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(10))
+			if !hot {
+				actions = actions.Opacity(0).PassThrough()
+			}
+			actions.Children(func() {
+				if !audioOnly {
+					if presentation.TextAction(c, "编辑", presentation.ColorTextMuted).Clicked() {
+						s.beginEdit(entry)
+					}
+					copyLabel, copyColor := "复制", presentation.ColorTextMuted
+					if copied {
+						copyLabel, copyColor = "已复制", presentation.ColorBrand
+					}
+					if presentation.TextAction(c, copyLabel, copyColor).Clicked() {
+						s.copyEntry(entry)
+					}
+				}
+				delLabel := "删除"
+				if s.confirmDelete == entry.ID {
+					delLabel = "确认删除"
+				}
+				if presentation.TextAction(c, delLabel, presentation.ColorDanger).Clicked() {
+					s.remove(entry.ID)
+				}
+			})
+		})
+	})
+}
+
+func flashMasonryColumns(width float32) int {
+	switch {
+	case width >= 760:
+		return 3
+	case width >= 480:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func estimateFlashCardHeight(entry flash.Entry, colWidth float32) float32 {
+	const chrome = float32(58)
+	text := strings.TrimSpace(entry.Text)
+	if text == "" {
+		return 22 + chrome
+	}
+	innerW := colWidth - 30
+	if innerW < 120 {
+		innerW = 120
+	}
+	charsPerLine := max(12, int(innerW/13.5))
+	lines := 0
+	for _, para := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		n := utf8.RuneCountInString(para)
+		if n == 0 {
+			lines++
+		} else {
+			lines += (n + charsPerLine - 1) / charsPerLine
+		}
+	}
+	if lines < 1 {
+		lines = 1
+	}
+	return float32(lines)*21.5 + chrome
+}
+
+func distributeFlashMasonry(entries []flash.Entry, cols int, heightOf func(flash.Entry) float32) [][]flash.Entry {
+	if cols < 1 {
+		cols = 1
+	}
+	buckets := make([][]flash.Entry, cols)
+	heights := make([]float32, cols)
+	for _, entry := range entries {
+		best := 0
+		for i := 1; i < cols; i++ {
+			if heights[i] < heights[best] {
+				best = i
+			}
+		}
+		buckets[best] = append(buckets[best], entry)
+		h := float32(90)
+		if heightOf != nil {
+			h = heightOf(entry)
+		}
+		heights[best] += h + flashBoardGap
+	}
+	return buckets
 }
 
 // SettingsView 是设置页上的快捷键行。

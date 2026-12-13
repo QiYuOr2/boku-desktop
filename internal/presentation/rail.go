@@ -15,6 +15,15 @@ type RailItem struct {
 // AppRail 绘制主窗口左侧 56px 窄图标导航栏：上方主功能组 + 底部固定组，
 // 图标遵循 24×24 透明框内 18px 尺寸，选中项使用安静中性底 + 左侧 3px 品牌绿指示条。
 func AppRail(c *ui.Context, active PageTarget, primary []RailItem, bottom []RailItem, onSelect func(PageTarget)) {
+	AppRailWithBrand(c, active, nil, false, primary, bottom, onSelect)
+}
+
+// AppRailWithBrand 在 AppRail 基础上支持在 Windows 自绘标题栏模式下于顶部展示应用图标与可拖拽留白。
+func AppRailWithBrand(c *ui.Context, active PageTarget, brand *ui.Bitmap, draggable bool, primary []RailItem, bottom []RailItem, onSelect func(PageTarget)) {
+	topPad := float32(14)
+	if brand != nil {
+		topPad = 12
+	}
 	ui.Column(c).
 		Width(AppRailWidth).
 		FillHeight().
@@ -22,16 +31,35 @@ func AppRail(c *ui.Context, active PageTarget, primary []RailItem, bottom []Rail
 		Background(ColorSidebar).
 		BorderWidth(0, 1, 0, 0).
 		BorderColor(ColorBorder).
-		Padding(float32(14), float32(0)).
+		Padding(topPad, float32(0), float32(14), float32(0)).
 		AlignItems(ui.Stretch).
 		Gap(float32(6)).
 		Children(func() {
+			if brand != nil {
+				brandSlot := ui.Box(c).
+					FillWidth().
+					Height(float32(36)).
+					Padding(0, 0, float32(6), 0).
+					Shrink(0).
+					Center()
+				if draggable {
+					brandSlot.DragWindow()
+				}
+				brandSlot.Children(func() {
+					ui.Box(c).Size(float32(24), float32(24)).Radius(float32(6)).Clip().Center().Children(func() {
+						ui.Image(c, brand).Size(float32(24), float32(24))
+					})
+				})
+			}
 			for _, item := range primary {
 				if railButton(c, item, item.Target == active) && onSelect != nil {
 					onSelect(item.Target)
 				}
 			}
-			ui.Spacer(c)
+			spacer := ui.Box(c).FillWidth().Grow(1)
+			if draggable {
+				spacer.DragWindow()
+			}
 			for _, item := range bottom {
 				if railButton(c, item, item.Target == active) && onSelect != nil {
 					onSelect(item.Target)

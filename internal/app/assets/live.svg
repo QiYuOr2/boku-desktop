@@ -1,11 +1,1 @@
-<!-- The live-translation mark: a short waveform, so the settings
-     sidebar can tell this section from 划词翻译. currentColor, same 24-unit
-     box as the other marks. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M2 10v4"/>
-  <path d="M6 7v10"/>
-  <path d="M10 4v16"/>
-  <path d="M14 8v8"/>
-  <path d="M18 5v14"/>
-  <path d="M22 10v4"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7L17 3"/><path d="M2.75 11.7C2.75 9.657 2.75 8.361 3.555 7.555C4.361 6.75 5.657 6.75 7.7 6.75L16.3 6.75C18.343 6.75 19.639 6.75 20.445 7.555C21.25 8.361 21.25 9.657 21.25 11.7L21.25 14.3C21.25 16.343 21.25 17.639 20.445 18.445C19.639 19.25 18.343 19.25 16.3 19.25L7.7 19.25C5.657 19.25 4.361 19.25 3.555 18.445C2.75 17.639 2.75 16.343 2.75 14.3Z"/><path d="M6 13A3 3 0 1 1 12 13A3 3 0 1 1 6 13Z"/><path d="M15.25 11L18.25 11M15.25 15L18.25 15"/></svg>
