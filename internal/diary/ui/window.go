@@ -60,7 +60,9 @@ func (s *State) PageViewWithCaption(c *ui.Context, caption func(*ui.Context)) {
 	hasCaption := caption != nil
 	ui.Box(c).Fill().Background(p.paper).Children(func() {
 		ui.Row(c).Fill().Children(func() {
-			s.sidebarView(c, p, hasCaption)
+			if !(s.mode == modeEditor && s.ed.focusMode) {
+				s.sidebarView(c, p, hasCaption)
+			}
 			ui.Column(c).FillHeight().Grow(1).Background(p.paper).Children(func() {
 				if hasCaption {
 					ui.Row(c).

@@ -17,32 +17,49 @@ func (s *State) detailView(c *ui.Context, p diaryPalette, dark, compactTop bool)
 		s.BackToTimeline()
 		return
 	}
+	icons := s.ensureIcons()
 	barTop := float32(12)
 	if compactTop {
 		barTop = 6
 	}
 	ui.Column(c).Fill().Children(func() {
-		// 详情页顶栏。
+		// 详情页顶栏：使用 kubai-icons 图标按钮替代文字按钮，视觉轻盈统一。
 		ui.Row(c).FillWidth().Shrink(0).
-			Padding(barTop, 24, 12, 24).
+			Padding(barTop, 20, 10, 20).
 			BorderWidth(0, 0, 1, 0).
 			BorderColor(p.rule).
 			AlignItems(ui.Center).
-			Gap(10).
+			Gap(8).
 			Children(func() {
-				if smallQuietBtn(c, "← 返回", p).Clicked() {
+				if diaryActionIconBtn(c, "detail-back", icons.back, "返回", false, false, p).Clicked() {
 					s.BackToTimeline()
 				}
 				dateLine := fmt.Sprintf("%d年%s · %s", entry.DiaryDateKey.Year, entry.DiaryDateKey.DisplayMonthDay(), entry.CreatedAt.Local().Format("15:04"))
 				ui.Text(c, dateLine).FontSize(12.5).TextColor(p.secondary).SingleLine().Grow(1)
-				if smallQuietBtn(c, "编辑", p).Clicked() {
+				if diaryActionIconBtn(c, "detail-edit", icons.edit, "编辑", false, false, p).Clicked() {
 					s.EditEntry(*entry)
 				}
-				delLabel := "删除"
 				if s.confirmDeleteID == entry.ID {
-					delLabel = "确认删除"
-				}
-				if presentation.TextAction(c, delLabel, presentation.ColorDanger).Clicked() {
+					confirmBtn := ui.ButtonBase(c).
+						Label("确认删除").
+						Height(28).
+						Padding(0, 9).
+						Radius(7).
+						Background(presentation.ColorDanger.Alpha(0.12)).
+						Border(1, presentation.ColorDanger.Alpha(0.35)).
+						Cursor(ui.CursorPointer)
+					confirmBtn.Children(func() {
+						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+							if icons.trash != nil {
+								ui.Icon(c, icons.trash).Size(13, 13).TextColor(presentation.ColorDanger).Shrink(0)
+							}
+							ui.Text(c, "确认删除").FontSize(11.5).FontWeight(500).TextColor(presentation.ColorDanger).SingleLine()
+						})
+					})
+					if confirmBtn.Clicked() {
+						s.RequestDelete(entry.ID)
+					}
+				} else if diaryActionIconBtn(c, "detail-delete", icons.trash, "删除", false, true, p).Clicked() {
 					s.RequestDelete(entry.ID)
 				}
 			})
@@ -51,12 +68,14 @@ func (s *State) detailView(c *ui.Context, p diaryPalette, dark, compactTop bool)
 		ui.Scroll(c).Fill().Children(func() {
 			ui.Row(c).FillWidth().Justify(ui.Center).Padding(26, 28, 40, 28).Children(func() {
 				ui.Column(c).FillWidth().MaxWidth(680).Gap(16).Children(func() {
-					if title := strings.TrimSpace(entry.Title); title != "" {
+					title := strings.TrimSpace(entry.Title)
+					hasMeta := entry.Location != nil || entry.Weather != nil || len(entry.Tags) > 0
+					if title != "" {
 						ui.Text(c, title).FontSize(24).FontWeight(700).TextColor(p.ink).Wrap()
 					}
 
 					// 上下文行：地点、天气、标签。
-					if entry.Location != nil || entry.Weather != nil || len(entry.Tags) > 0 {
+					if hasMeta {
 						ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 							if entry.Location != nil {
 								metaPill(c, p, entry.Location.Place)
@@ -70,7 +89,10 @@ func (s *State) detailView(c *ui.Context, p diaryPalette, dark, compactTop bool)
 						})
 					}
 
-					ui.Box(c).FillWidth().Height(1).Background(p.rule)
+					// 仅当存在标题或元信息时绘制分隔线，避免无标题日记顶部出现多余横线。
+					if title != "" || hasMeta {
+						ui.Box(c).FillWidth().Height(1).Background(p.rule)
+					}
 
 					// 正文由 MyGo 官方 ui/markdown 与本地内嵌图片穿插渲染（含 <c>/<s> 兼容钩子与按需 HTTPS 图片）。
 					if strings.TrimSpace(entry.Markdown) != "" {
