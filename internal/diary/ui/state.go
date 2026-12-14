@@ -60,6 +60,7 @@ type State struct {
 	syncMark     *ui.SVG
 	settingsMark *ui.SVG
 	openSettings func()
+	icons        diaryIcons
 
 	mode         viewMode
 	lastToday    diary.DateKey
@@ -109,6 +110,7 @@ type editorState struct {
 	weather            *diary.WeatherSnapshot
 
 	tab            int // 0: 编辑, 1: 分栏, 2: 预览
+	focusMode      bool
 	dirty          bool
 	savedInSession bool
 	saveState      saveState
