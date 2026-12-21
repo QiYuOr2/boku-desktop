@@ -53,7 +53,7 @@ func (s *State) quickLayoutBlocks(c *ui.Context) {
 }
 
 func isQuickQuotaBlock(id string) bool {
-	return id == "deepseek" || id == "codex" || id == "grok"
+	return id == "deepseek" || id == "codex" || id == "grok" || id == "github_actions"
 }
 
 func flyoutCard(c *ui.Context, body func()) {
@@ -68,7 +68,7 @@ func flyoutCard(c *ui.Context, body func()) {
 
 func (s *State) quickBlockAvailable(id string) bool {
 	switch id {
-	case "deepseek", "codex", "grok":
+	case "deepseek", "codex", "grok", "github_actions":
 		_, found := s.quickPanelID(id)
 		return found
 	case "anime":

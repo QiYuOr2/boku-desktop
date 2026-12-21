@@ -147,6 +147,12 @@ func (s *State) providerMark(providerID string) presentation.PanelMark {
 			bar = presentation.ColorTextSoft
 		}
 		return presentation.PanelMark{SVG: s.grokMark, Tile: presentation.CodexTile, Ink: presentation.CodexInk, Bar: bar}
+	case "github_actions":
+		bar := codexBlack
+		if s.dark {
+			bar = presentation.ColorTextSoft
+		}
+		return presentation.PanelMark{SVG: s.githubMark, Tile: presentation.CodexTile, Ink: presentation.CodexInk, Bar: bar}
 	default:
 		return presentation.PanelMark{SVG: s.gaugeMark, Tile: presentation.ColorMuted, Ink: presentation.ColorTextMuted, Bar: presentation.ColorTextMuted}
 	}

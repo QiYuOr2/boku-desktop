@@ -1,0 +1,47 @@
+{
+  "timePeriod": {
+    "year": 2026,
+    "month": 12
+  },
+  "user": "octocat",
+  "plan": "free",
+  "product": "actions",
+  "usageItems": [
+    {
+      "product": "Actions",
+      "sku": "actions_linux",
+      "unitType": "minutes",
+      "pricePerUnit": 0.008,
+      "grossQuantity": 350,
+      "grossAmount": 2.8,
+      "discountQuantity": 350,
+      "discountAmount": 2.8,
+      "netQuantity": 0,
+      "netAmount": 0
+    },
+    {
+      "product": "Actions",
+      "sku": "actions_macos",
+      "unitType": "minutes",
+      "pricePerUnit": 0.08,
+      "grossQuantity": 100,
+      "grossAmount": 8.0,
+      "discountQuantity": 100,
+      "discountAmount": 8.0,
+      "netQuantity": 0,
+      "netAmount": 0
+    },
+    {
+      "product": "Actions",
+      "sku": "actions_storage",
+      "unitType": "gigabyte-hours",
+      "pricePerUnit": 0.000336,
+      "grossQuantity": 120,
+      "grossAmount": 0.04,
+      "discountQuantity": 120,
+      "discountAmount": 0.04,
+      "netQuantity": 0,
+      "netAmount": 0
+    }
+  ]
+}

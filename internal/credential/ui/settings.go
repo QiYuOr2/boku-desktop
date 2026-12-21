@@ -307,10 +307,14 @@ func (s *State) CancelDelete() {
 }
 
 func (s *State) DeleteCredential(card TranslateCard) {
-	if s.Form.Busy != "" || s.service == nil {
+	if s.Form.Busy != "" {
 		return
 	}
-	ownService := translate.IsCustomService(card.ID)
+	panelOnly := s.isPanelCard(card.ID)
+	if !panelOnly && s.service == nil {
+		return
+	}
+	ownService := !panelOnly && translate.IsCustomService(card.ID)
 	if !ownService && s.secrets == nil {
 		return
 	}
@@ -345,7 +349,7 @@ func (s *State) DeleteCredential(card TranslateCard) {
 		} else {
 			err = secrets.Delete(ctx, ID, key)
 		}
-		if err == nil && useFreeAfterDeletion {
+		if err == nil && useFreeAfterDeletion && service != nil {
 			err = service.SetProvider(ctx, translate.DefaultProvider)
 		}
 		if window.RunOnMain == nil {
@@ -384,32 +388,45 @@ func (s *State) CredentialForgotten(ID string, usedFreeProvider bool, err error)
 		message = "已删除，已切换到免费服务。"
 	}
 	s.SetCardStatus(ID, StatusOK, message)
+	if s.refreshPanels != nil {
+		s.refreshPanels()
+	}
 }
 
 func ShouldUseFreeProviderAfterCredentialDeletion(removedID, selectedID string) bool {
 	return removedID == contractdeepseek.ProviderID && selectedID == contractdeepseek.ProviderID
 }
 
+func (s *State) isPanelCard(id string) bool {
+	for _, card := range s.panelCards {
+		if card.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *State) TranslateCards() []TranslateCard {
-	if s.service == nil {
-		return nil
+	cards := make([]TranslateCard, 0, len(s.panelCards)+4)
+	if s.service != nil {
+		if views, err := s.service.Providers(context.Background()); err == nil {
+			for _, view := range views {
+				cards = append(cards, TranslateCard{
+					ID:              view.ID,
+					DisplayName:     view.DisplayName,
+					DocsURL:         view.DocsURL,
+					Endpoint:        view.Endpoint,
+					CredentialKey:   view.CredentialKey,
+					NeedsCredential: view.NeedsCredential,
+					Configured:      view.Configured,
+					SupportsImage:   view.SupportsImage,
+				})
+			}
+		}
 	}
-	views, err := s.service.Providers(context.Background())
-	if err != nil {
-		return nil
-	}
-	cards := make([]TranslateCard, 0, len(views))
-	for _, view := range views {
-		cards = append(cards, TranslateCard{
-			ID:              view.ID,
-			DisplayName:     view.DisplayName,
-			DocsURL:         view.DocsURL,
-			Endpoint:        view.Endpoint,
-			CredentialKey:   view.CredentialKey,
-			NeedsCredential: view.NeedsCredential,
-			Configured:      view.Configured,
-			SupportsImage:   view.SupportsImage,
-		})
+	for _, card := range s.panelCards {
+		card.Configured = s.Form.HasCredential[card.ID]
+		cards = append(cards, card)
 	}
 	return cards
 }
@@ -488,7 +505,14 @@ func (s *State) ReloadCredentialsAfterSave() {
 }
 
 func (s *State) TestCredential(card TranslateCard) {
-	if s.Form.Busy != "" || s.service == nil {
+	if s.Form.Busy != "" {
+		return
+	}
+	panelOnly := s.isPanelCard(card.ID)
+	if panelOnly && s.panelTester == nil {
+		return
+	}
+	if !panelOnly && s.service == nil {
 		return
 	}
 	if s.CredentialIsShown(card) {
@@ -502,6 +526,7 @@ func (s *State) TestCredential(card TranslateCard) {
 	}
 	window := s.host
 	service := s.service
+	panelTester := s.panelTester
 	override := map[string]string{}
 	if value := strings.TrimSpace(s.KeyValue(card.ID)); value != "" {
 		override[card.CredentialKey] = value
@@ -513,7 +538,12 @@ func (s *State) TestCredential(card TranslateCard) {
 
 	go func() {
 		startedAt := time.Now()
-		err := service.TestTranslator(context.Background(), card.ID, override)
+		var err error
+		if panelOnly {
+			err = panelTester(context.Background(), card.ID, override)
+		} else {
+			err = service.TestTranslator(context.Background(), card.ID, override)
+		}
 		if err != nil {
 			slog.Warn("translator connection test failed", "event", "translator_connection_test_failed", "provider", card.ID, "duration", time.Since(startedAt), "error", err)
 		} else {
@@ -633,7 +663,10 @@ func CardOfID(s *State, ID string) TranslateCard {
 }
 
 func (s *State) SaveCredential(card TranslateCard) {
-	if s.Form.Busy != "" || s.service == nil {
+	if s.Form.Busy != "" || s.secrets == nil {
+		return
+	}
+	if !s.isPanelCard(card.ID) && s.service == nil {
 		return
 	}
 	if s.CredentialIsShown(card) {
@@ -712,6 +745,8 @@ func CredentialLabel(key string) string {
 	switch key {
 	case "apiKey":
 		return "API Key"
+	case "token":
+		return "Token"
 	case "adminKey":
 		return "Admin Key"
 	case "steamId":
@@ -727,8 +762,11 @@ func CredentialHint(card TranslateCard) string {
 	if !card.NeedsCredential {
 		return "API Key（可选）"
 	}
-	if card.CredentialKey == "apiKey" {
+	switch card.CredentialKey {
+	case "apiKey":
 		return "sk-......"
+	case "token":
+		return "github_pat_......"
 	}
 	return CredentialLabel(card.CredentialKey)
 }

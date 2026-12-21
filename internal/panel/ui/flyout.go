@@ -136,6 +136,8 @@ func shortPanelTitle(p domain.Panel) string {
 		return "Codex"
 	case "grok":
 		return "Grok"
+	case "github_actions":
+		return "GitHub Actions"
 	default:
 		return p.Title
 	}

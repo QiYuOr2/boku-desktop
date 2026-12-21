@@ -10,13 +10,13 @@ import (
 )
 
 type State struct {
-	panelService                                              *panel.Panels
-	host                                                      presentation.Host
-	openSettings                                              func()
-	deepseekMark, codexMark, grokMark, gaugeMark, refreshMark *ui.SVG
-	dark, detailsOpen                                         bool
-	loginNotice                                               string
-	device                                                    deviceLogin
+	panelService                                                          *panel.Panels
+	host                                                                  presentation.Host
+	openSettings                                                          func()
+	deepseekMark, codexMark, grokMark, githubMark, gaugeMark, refreshMark *ui.SVG
+	dark, detailsOpen                                                     bool
+	loginNotice                                                           string
+	device                                                                deviceLogin
 }
 
 type deviceLogin struct {
@@ -29,8 +29,8 @@ type deviceLogin struct {
 	notice     string
 }
 
-func New(service *panel.Panels, host presentation.Host, open func(), deepseek, codex, grok, gauge, refresh *ui.SVG) *State {
-	return &State{panelService: service, host: host, openSettings: open, deepseekMark: deepseek, codexMark: codex, grokMark: grok, gaugeMark: gauge, refreshMark: refresh}
+func New(service *panel.Panels, host presentation.Host, open func(), deepseek, codex, grok, github, gauge, refresh *ui.SVG) *State {
+	return &State{panelService: service, host: host, openSettings: open, deepseekMark: deepseek, codexMark: codex, grokMark: grok, githubMark: github, gaugeMark: gauge, refreshMark: refresh}
 }
 
 func (s *State) Refresh() { s.host.Refresh() }
@@ -100,6 +100,8 @@ func switchCopy(item panel.OptionalPanel) (string, string) {
 		return "本地 Codex 额度监控", "读取本机 Codex 命令行的登录状态，在悬浮窗显示额度；关闭后不再读取。"
 	case "grok":
 		return "Grok 额度", "用 xAI 设备码登录后，在悬浮窗显示订阅额度；关闭后不再请求，也不退出登录。"
+	case "github_actions":
+		return "GitHub Actions 额度", "使用 Fine-grained PAT（仅需 Plan 只读权限）读取当月 Actions 分钟数用量；关闭后不再请求。"
 	default:
 		return item.Panel.Title, "关闭后悬浮窗不再显示它，也不再读取它的数据。"
 	}

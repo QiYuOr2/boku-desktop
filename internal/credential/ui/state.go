@@ -18,6 +18,8 @@ type State struct {
 	host          presentation.Host
 	ownServices   func() error
 	refreshPanels func()
+	panelCards    []TranslateCard
+	panelTester   func(context.Context, string, map[string]string) error
 	keyMark       *ui.SVG
 }
 
@@ -34,4 +36,10 @@ type Connections interface {
 
 func New(service Connections, secrets *credential.Secrets, host presentation.Host, register func() error, refresh func(), key *ui.SVG) *State {
 	return &State{service: service, secrets: secrets, host: host, ownServices: register, refreshPanels: refresh, keyMark: key}
+}
+
+// SetPanelCredentials 注册仅用于面板的密钥配置项及其测试函数，由 Shell 注入。
+func (s *State) SetPanelCredentials(cards []TranslateCard, tester func(context.Context, string, map[string]string) error) {
+	s.panelCards = append([]TranslateCard(nil), cards...)
+	s.panelTester = tester
 }

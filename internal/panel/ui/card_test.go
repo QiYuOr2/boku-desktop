@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"boku/internal/domain"
 	"boku/internal/panel"
+	panelgithubactions "boku/internal/panel/githubactions"
 )
 
 func TestBalancePrimaryShare(t *testing.T) {
@@ -65,5 +68,38 @@ func TestBalancePrimaryShare(t *testing.T) {
 		domain.Observation{MetricKey: "toppedUpMinor", Value: domain.NumberValue(-20)},
 	)); !ok || pct != 0 {
 		t.Fatalf("negative clamp = (%d, %v), want (0, true)", pct, ok)
+	}
+}
+
+func TestQuotaTitleShowsMinutesForGitHubActions(t *testing.T) {
+	observed := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
+	view := panel.View{
+		Metrics: panelgithubactions.Metrics(),
+		Snapshot: domain.Snapshot{
+			ObservedAt: observed,
+			Observations: []domain.Observation{
+				{MetricKey: panelgithubactions.MetricActionsRemainingPercent, Value: domain.NumberValue(77)},
+				{MetricKey: panelgithubactions.MetricActionsResetsInSeconds, Value: domain.DurationValue(15 * 86400)},
+				{MetricKey: panelgithubactions.MetricActionsWindowSeconds, Value: domain.DurationValue(30 * 86400)},
+				{MetricKey: panelgithubactions.MetricActionsUsedSeconds, Value: domain.DurationValue(450 * 60)},
+				{MetricKey: panelgithubactions.MetricActionsIncludedSeconds, Value: domain.DurationValue(2000 * 60)},
+				{MetricKey: panelgithubactions.MetricPlanName, Value: domain.TextValue("free")},
+			},
+		},
+	}
+
+	windows := readWindows(view)
+	if len(windows) != 1 {
+		t.Fatalf("len(windows) = %d, want 1", len(windows))
+	}
+	title := quotaTitle(windows[0], observed)
+	if !strings.Contains(title, "450 / 2000 分钟") {
+		t.Errorf("quotaTitle = %q, want minutes summary", title)
+	}
+	if !strings.Contains(title, "下次重置") {
+		t.Errorf("quotaTitle = %q, want reset label", title)
+	}
+	if got := Account(view); got != "Free" {
+		t.Errorf("Account = %q, want Free", got)
 	}
 }

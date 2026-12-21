@@ -162,6 +162,9 @@ func (s *LayoutState) entries() []quickLayoutEntry {
 		case "grok":
 			title, subtitle = "Grok 额度", "订阅额度"
 			mark.Tile, mark.Ink = presentation.CodexTile, presentation.CodexInk
+		case "github_actions":
+			title, subtitle = "GitHub Actions", "月度分钟数额度"
+			mark.Tile, mark.Ink = presentation.CodexTile, presentation.CodexInk
 		case "anime":
 			title, subtitle = "动画更新", "Bangumi 今日放送"
 			mark.Tile, mark.Ink = presentation.AnimeAccent.Tint, presentation.AnimeAccent.Ink

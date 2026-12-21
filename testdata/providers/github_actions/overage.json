@@ -1,0 +1,23 @@
+{
+  "timePeriod": {
+    "year": 2026,
+    "month": 12
+  },
+  "user": "octocat",
+  "plan": "free",
+  "product": "actions",
+  "usageItems": [
+    {
+      "product": "Actions",
+      "sku": "actions_linux",
+      "unitType": "minutes",
+      "pricePerUnit": 0.008,
+      "grossQuantity": 2150,
+      "grossAmount": 17.2,
+      "discountQuantity": 2000,
+      "discountAmount": 16.0,
+      "netQuantity": 150,
+      "netAmount": 1.2
+    }
+  ]
+}

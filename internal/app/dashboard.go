@@ -486,7 +486,8 @@ func (s *State) dashboardNormalCard(c *ui.Context, item preferences.DashboardIte
 func isMetricDashboardCard(id string) bool {
 	return id == preferences.DashboardBlockDeepSeek ||
 		id == preferences.DashboardBlockCodex ||
-		id == preferences.DashboardBlockGrok
+		id == preferences.DashboardBlockGrok ||
+		id == preferences.DashboardBlockGitHubActions
 }
 
 func hasPinnedHeaderDashboardCard(id string) bool {
@@ -612,7 +613,7 @@ func (s *State) dashboardCardList(c *ui.Context, id string) {
 
 func (s *State) dashboardCardBody(c *ui.Context, id string, cardWidth, cardHeight float32) {
 	switch id {
-	case preferences.DashboardBlockDeepSeek, preferences.DashboardBlockCodex, preferences.DashboardBlockGrok:
+	case preferences.DashboardBlockDeepSeek, preferences.DashboardBlockCodex, preferences.DashboardBlockGrok, preferences.DashboardBlockGitHubActions:
 		if panelID, ok := s.quickPanelID(id); ok {
 			s.panelUI.Content(c, panelID, s.dark)
 		}
@@ -639,6 +640,7 @@ func (s *State) availableDashboardBlocks() []string {
 		preferences.DashboardBlockDeepSeek,
 		preferences.DashboardBlockCodex,
 		preferences.DashboardBlockGrok,
+		preferences.DashboardBlockGitHubActions,
 	} {
 		if _, ok := s.quickPanelID(id); ok {
 			available = append(available, id)
@@ -667,6 +669,8 @@ func dashboardBlockTitle(id string) string {
 		return "Codex 额度"
 	case preferences.DashboardBlockGrok:
 		return "Grok 额度"
+	case preferences.DashboardBlockGitHubActions:
+		return "GitHub Actions 额度"
 	case preferences.DashboardBlockClipboard:
 		return "剪贴板"
 	case preferences.DashboardBlockAnime:

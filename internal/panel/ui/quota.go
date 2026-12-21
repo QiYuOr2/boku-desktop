@@ -17,7 +17,10 @@ func IsQuota(view panel.View) bool {
 type quota struct {
 	remaining, resetsIn int64
 	windowSeconds       int64
+	usedMinutes         int64
+	includedMinutes     int64
 	hasLeft, hasReset   bool
+	hasUsed, hasCap     bool
 	sawReset, sawWindow bool
 	plan                string
 	label               string
@@ -55,6 +58,14 @@ func readWindows(view panel.View) []quota {
 				found.sawWindow = true
 				if ok {
 					found.windowSeconds, _ = observation.Value.DurationSeconds()
+				}
+			case ok && metric.Key == "actionsUsedSeconds":
+				if sec, valid := observation.Value.DurationSeconds(); valid {
+					found.usedMinutes, found.hasUsed = sec/60, true
+				}
+			case ok && metric.Key == "actionsIncludedSeconds":
+				if sec, valid := observation.Value.DurationSeconds(); valid {
+					found.includedMinutes, found.hasCap = sec/60, true
 				}
 			}
 			continue
@@ -103,12 +114,16 @@ func Account(view panel.View) string {
 }
 
 func quotaTitle(q quota, observedAt time.Time) string {
-	parts := make([]string, 0, 3)
-	if q.extra && q.windowSeconds <= 0 && q.label != "" {
-		parts = append(parts, q.label)
-	}
-	if label := windowLabel(q.windowSeconds); label != "" {
-		parts = append(parts, label)
+	parts := make([]string, 0, 4)
+	if q.hasUsed && q.hasCap && q.includedMinutes > 0 {
+		parts = append(parts, strconv.FormatInt(q.usedMinutes, 10)+" / "+strconv.FormatInt(q.includedMinutes, 10)+" 分钟")
+	} else {
+		if q.extra && q.windowSeconds <= 0 && q.label != "" {
+			parts = append(parts, q.label)
+		}
+		if label := windowLabel(q.windowSeconds); label != "" {
+			parts = append(parts, label)
+		}
 	}
 	if q.hasReset {
 		if q.resetsIn <= 0 {
