@@ -30,6 +30,7 @@ import (
 	"boku/internal/panel"
 	codexpanel "boku/internal/panel/codex"
 	deepseekpanel "boku/internal/panel/deepseek"
+	githubactionspanel "boku/internal/panel/githubactions"
 	grokpanel "boku/internal/panel/grok"
 	"boku/internal/platform/autostart"
 	"boku/internal/platform/gamepad"
@@ -482,6 +483,9 @@ func buildPanels(
 	if err := registry.Register(grokpanel.New(client), grokpanel.NewAdapter()); err != nil {
 		return nil, fmt.Errorf("register the grok provider: %w", err)
 	}
+	if err := registry.Register(githubactionspanel.New(client), githubactionspanel.NewAdapter()); err != nil {
+		return nil, fmt.Errorf("register the github actions provider: %w", err)
+	}
 	if err := registry.Validate(); err != nil {
 		return nil, fmt.Errorf("the provider registry is incomplete: %w", err)
 	}
@@ -508,6 +512,12 @@ func buildPanels(
 			Panel:              grokpanel.Panel(),
 			Metrics:            grokpanel.Metrics(),
 			OptionalMetricKeys: grokpanel.OptionalMetricKeys(),
+			Optional:           true,
+		},
+		{
+			Panel:              githubactionspanel.Panel(),
+			Metrics:            githubactionspanel.Metrics(),
+			OptionalMetricKeys: githubactionspanel.OptionalMetricKeys(),
 			Optional:           true,
 		},
 	}, codexLogin, grokLogin)

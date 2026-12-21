@@ -24,6 +24,7 @@ import (
 	bilibiliui "boku/internal/bilibili/ui"
 	"boku/internal/clipboard"
 	clipboardui "boku/internal/clipboard/ui"
+	contractgithub "boku/internal/contract/githubactions"
 	"boku/internal/credential"
 	credentialui "boku/internal/credential/ui"
 	"boku/internal/diary"
@@ -312,6 +313,18 @@ func (s *State) initFeatureUIs(deps Deps) {
 		}
 		return nil
 	}, func() { s.refreshAsync(true) }, s.keyMark)
+	if deps.Panels != nil {
+		if desc, err := deps.Panels.Descriptor(contractgithub.ProviderID); err == nil && len(desc.CredentialKeys) > 0 {
+			s.credentialUI.SetPanelCredentials([]credentialui.TranslateCard{{
+				ID:              desc.ID,
+				DisplayName:     desc.DisplayName,
+				DocsURL:         desc.DocsURL,
+				Endpoint:        desc.Endpoint,
+				CredentialKey:   desc.CredentialKeys[0],
+				NeedsCredential: true,
+			}}, deps.Panels.TestProvider)
+		}
+	}
 	s.translationUI = translateui.New(translateui.Config{
 		Service:         deps.Translate,
 		QRHistory:       deps.QRHistory,
@@ -336,16 +349,17 @@ func (s *State) initFeatureUIs(deps Deps) {
 		QRPhoneMark:     s.qrPhoneMark,
 		QRTextMark:      s.historyText,
 	})
-	s.panelUI = panelui.New(deps.Panels, s.featureHost(), s.openSettings, s.deepseekMark, s.codexMark, s.grokMark, s.gaugeMark, s.refreshMark)
+	s.panelUI = panelui.New(deps.Panels, s.featureHost(), s.openSettings, s.deepseekMark, s.codexMark, s.grokMark, s.githubMark, s.gaugeMark, s.refreshMark)
 	s.preferencesUI = preferencesui.New(deps.Autostart, s.featureHost())
 	s.layoutUI = preferencesui.NewLayout(s.quickWindowLayout, deps.QuickWindowLayoutStore, s.featureHost(), s.layoutMark, s.eyeMark, s.eyeOffMark, s.gripMark, map[string]presentation.PanelMark{
-		"deepseek":  s.panelUI.ProviderMark("deepseek"),
-		"codex":     s.panelUI.ProviderMark("codex"),
-		"grok":      s.panelUI.ProviderMark("grok"),
-		"anime":     {SVG: s.tvMark},
-		"bilibili":  {SVG: s.bilibiliMark},
-		"playtime":  {SVG: s.steamMark},
-		"clipboard": {SVG: s.clipboardMark},
+		"deepseek":       s.panelUI.ProviderMark("deepseek"),
+		"codex":          s.panelUI.ProviderMark("codex"),
+		"grok":           s.panelUI.ProviderMark("grok"),
+		"github_actions": s.panelUI.ProviderMark("github_actions"),
+		"anime":          {SVG: s.tvMark},
+		"bilibili":       {SVG: s.bilibiliMark},
+		"playtime":       {SVG: s.steamMark},
+		"clipboard":      {SVG: s.clipboardMark},
 	})
 	s.layoutUI.SetOffer(func(id string) bool {
 		switch id {

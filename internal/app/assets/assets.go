@@ -131,6 +131,9 @@ var codexSVG []byte
 //go:embed grok.svg
 var grokSVG []byte
 
+//go:embed github.svg
+var githubSVG []byte
+
 //go:embed tv.svg
 var tvSVG []byte
 
@@ -207,6 +210,9 @@ func Codex() []byte { return codexSVG }
 
 // Grok 返回 Grok 标志，取调用方当前颜色。
 func Grok() []byte { return grokSVG }
+
+// GitHub 返回 GitHub 标志，取调用方当前颜色。
+func GitHub() []byte { return githubSVG }
 
 // TV 返回用于定时动画更新块的小电视标志。
 func TV() []byte { return tvSVG }

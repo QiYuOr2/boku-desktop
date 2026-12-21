@@ -13,13 +13,14 @@ const (
 	DashboardGridCols  = 6
 	dashboardLayoutVer = 2
 
-	DashboardBlockDeepSeek  = "deepseek"
-	DashboardBlockCodex     = "codex"
-	DashboardBlockGrok      = "grok"
-	DashboardBlockClipboard = "clipboard"
-	DashboardBlockAnime     = "anime"
-	DashboardBlockBilibili  = "bilibili"
-	DashboardBlockPlaytime  = "playtime"
+	DashboardBlockDeepSeek      = "deepseek"
+	DashboardBlockCodex         = "codex"
+	DashboardBlockGrok          = "grok"
+	DashboardBlockGitHubActions = "github_actions"
+	DashboardBlockClipboard     = "clipboard"
+	DashboardBlockAnime         = "anime"
+	DashboardBlockBilibili      = "bilibili"
+	DashboardBlockPlaytime      = "playtime"
 
 	dashboardLayoutKey         = "dashboardLayout"
 	dashboardLayoutSectionName = "dashboard-layout"
@@ -49,16 +50,17 @@ var defaultDashboardItems = []DashboardItem{
 	{ID: DashboardBlockDeepSeek, Col: 0, Row: 0, ColSpan: 2, RowSpan: 2},
 	{ID: DashboardBlockCodex, Col: 2, Row: 0, ColSpan: 2, RowSpan: 2},
 	{ID: DashboardBlockGrok, Col: 4, Row: 0, ColSpan: 2, RowSpan: 2},
-	{ID: DashboardBlockClipboard, Col: 0, Row: 2, ColSpan: 3, RowSpan: 3},
-	{ID: DashboardBlockAnime, Col: 3, Row: 2, ColSpan: 3, RowSpan: 3},
-	{ID: DashboardBlockBilibili, Col: 0, Row: 5, ColSpan: 3, RowSpan: 3},
-	{ID: DashboardBlockPlaytime, Col: 0, Row: 8, ColSpan: 6, RowSpan: 4},
+	{ID: DashboardBlockGitHubActions, Col: 0, Row: 2, ColSpan: 2, RowSpan: 2},
+	{ID: DashboardBlockClipboard, Col: 0, Row: 4, ColSpan: 3, RowSpan: 3},
+	{ID: DashboardBlockAnime, Col: 3, Row: 4, ColSpan: 3, RowSpan: 3},
+	{ID: DashboardBlockBilibili, Col: 0, Row: 7, ColSpan: 3, RowSpan: 3},
+	{ID: DashboardBlockPlaytime, Col: 0, Row: 10, ColSpan: 6, RowSpan: 4},
 }
 
 // AllowedDashboardSizes 返回模块允许的固定网格倍数尺寸（首个或默认项保证合法）。
 func AllowedDashboardSizes(id string) []DashboardSize {
 	switch id {
-	case DashboardBlockDeepSeek, DashboardBlockCodex, DashboardBlockGrok:
+	case DashboardBlockDeepSeek, DashboardBlockCodex, DashboardBlockGrok, DashboardBlockGitHubActions:
 		return []DashboardSize{{2, 2}, {3, 2}, {4, 2}}
 	case DashboardBlockClipboard:
 		return []DashboardSize{{2, 3}, {2, 4}, {2, 5}, {3, 3}, {3, 4}, {3, 5}, {3, 6}}

@@ -16,6 +16,7 @@ import (
 	"boku/internal/logging"
 	panelcodex "boku/internal/panel/codex"
 	paneldeepseek "boku/internal/panel/deepseek"
+	panelgithubactions "boku/internal/panel/githubactions"
 	panelgrok "boku/internal/panel/grok"
 	"boku/internal/preferences"
 	"boku/internal/translate"
@@ -144,8 +145,8 @@ func TestServicesAssembleThePanels(t *testing.T) {
 	}
 
 	listed := panels.List()
-	if len(listed) != 3 {
-		t.Fatalf("the application has %d panels, want the balance, Codex and Grok: %+v", len(listed), listed)
+	if len(listed) != 4 {
+		t.Fatalf("the application has %d panels, want DeepSeek, Codex, Grok and GitHub Actions: %+v", len(listed), listed)
 	}
 	if listed[0].ProviderID != contractdeepseek.ProviderID {
 		t.Errorf("the first panel's provider = %q, want %q", listed[0].ProviderID, contractdeepseek.ProviderID)
@@ -155,6 +156,9 @@ func TestServicesAssembleThePanels(t *testing.T) {
 	}
 	if listed[2].ProviderID != panelgrok.ProviderID {
 		t.Errorf("the third panel's provider = %q, want %q", listed[2].ProviderID, panelgrok.ProviderID)
+	}
+	if listed[3].ProviderID != panelgithubactions.ProviderID {
+		t.Errorf("the fourth panel's provider = %q, want %q", listed[3].ProviderID, panelgithubactions.ProviderID)
 	}
 
 	descriptor, err := panels.Descriptor(contractdeepseek.ProviderID)

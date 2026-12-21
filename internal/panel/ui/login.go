@@ -24,6 +24,13 @@ func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool) {
 			s.deviceLogin(c, view)
 			return
 		}
+		if !s.panelService.HasCredentialSource(view.Panel.ProviderID) {
+			ui.Column(c).FillWidth().Gap(float32(10)).Children(func() {
+				presentation.Notice(c, presentation.NotePlain, "还没有配置凭据。配置后即可读取面板数据。")
+				actionRow(c, "去配置", s.openSettings)
+			})
+			return
+		}
 		ui.Column(c).FillWidth().Gap(float32(10)).Children(func() {
 			presentation.Notice(c, presentation.NotePlain, "还没有登录：这个额度来自本机已经登录好的命令行工具。")
 			s.loginAction(c, view)

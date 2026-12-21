@@ -13,6 +13,12 @@ func (p *Panels) HasDeviceLogin(providerID string) bool {
 	return ok
 }
 
+// HasCredentialSource 报告该 provider 是否从外部凭据来源（如本机 CLI）读取凭据。
+func (p *Panels) HasCredentialSource(providerID string) bool {
+	_, ok := p.sources[providerID]
+	return ok
+}
+
 // DeviceLoggedIn 报告 source 记忆中是否已完成登录，不读取凭据文件。
 func (p *Panels) DeviceLoggedIn(providerID string) bool {
 	source, ok := p.sources[providerID].(interface{ LoggedIn() bool })

@@ -14,6 +14,7 @@ type appIcons struct {
 	deepseekMark     *ui.SVG
 	codexMark        *ui.SVG
 	grokMark         *ui.SVG
+	githubMark       *ui.SVG
 	gaugeMark        *ui.SVG
 	tvMark           *ui.SVG
 	bilibiliMark     *ui.SVG
@@ -70,6 +71,7 @@ func loadAppIcons() (appIcons, error) {
 		{"placeholder", assets.Gauge, &icons.gaugeMark},
 		{"Codex", assets.Codex, &icons.codexMark},
 		{"Grok", assets.Grok, &icons.grokMark},
+		{"GitHub", assets.GitHub, &icons.githubMark},
 		{"TV", assets.TV, &icons.tvMark},
 		{"Bilibili", assets.TVBilibili, &icons.bilibiliMark},
 		{"chevron-right", assets.ChevronRight, &icons.chevronRightMark},
