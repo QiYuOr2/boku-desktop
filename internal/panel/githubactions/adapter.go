@@ -1,4 +1,4 @@
-// 本文件把 GitHub Enhanced Billing Platform 的个人用量汇总响应映射为领域快照。
+// 本文件把 GitHub Enhanced Billing Platform 的个人用量明细响应映射为领域快照。
 // 纯函数：不碰网络、时钟，每种情况都有 fixture。缺少 usageItems 视为坏响应，绝不当作 0。
 package githubactions
 
@@ -14,22 +14,32 @@ import (
 )
 
 const (
-	freeIncludedMinutes int64 = 2000
-	proIncludedMinutes  int64 = 3000
+	// GitHub 个人账号月度包含额度（2026 Enhanced Billing 口径）：
+	// Free: Compute $12.00 + Storage 0.5 GB；Pro: Compute $18.00 + Storage 1.0 GB。
+	freeIncludedComputeCents int64 = 1200
+	proIncludedComputeCents  int64 = 1800
+	freeIncludedStorageBytes int64 = 500_000_000
+	proIncludedStorageBytes  int64 = 1_000_000_000
+	bytesPerDecimalGB              = 1_000_000_000.0
+	defaultMonthHours              = 720.0
 )
 
-type summaryResponse struct {
-	Plan       string      `json:"plan"`
-	User       string      `json:"user"`
-	UsageItems []usageItem `json:"usageItems"`
+type usageReportResponse struct {
+	Plan        string      `json:"plan"`
+	User        string      `json:"user"`
+	PublicRepos []string    `json:"publicRepos"`
+	UsageItems  []usageItem `json:"usageItems"`
 }
 
 type usageItem struct {
 	Product          string   `json:"product"`
 	SKU              string   `json:"sku"`
 	UnitType         string   `json:"unitType"`
+	RepositoryName   string   `json:"repositoryName"`
 	GrossQuantity    *float64 `json:"grossQuantity"`
+	GrossAmount      *float64 `json:"grossAmount"`
 	DiscountQuantity *float64 `json:"discountQuantity"`
+	DiscountAmount   *float64 `json:"discountAmount"`
 	NetQuantity      *float64 `json:"netQuantity"`
 	NetAmount        *float64 `json:"netAmount"`
 }
@@ -41,49 +51,88 @@ func NewAdapter() *Adapter { return &Adapter{} }
 func (a *Adapter) ProviderID() string { return ProviderID }
 
 func (a *Adapter) Normalize(result domain.FetchResult, panel domain.Panel) (domain.Snapshot, error) {
-	var payload summaryResponse
+	var payload usageReportResponse
 	if err := json.Unmarshal(result.Payload, &payload); err != nil {
-		return domain.Snapshot{}, badResponse(result, "the response is not the billing summary shape: %v", err)
+		return domain.Snapshot{}, badResponse(result, "the response is not the billing usage shape: %v", err)
 	}
 	if payload.UsageItems == nil {
 		return domain.Snapshot{}, badResponse(result, "the response has no usageItems array")
 	}
 
-	var usedMinutes float64
+	publicSet := make(map[string]struct{}, len(payload.PublicRepos))
+	for _, repo := range payload.PublicRepos {
+		if trimmed := strings.ToLower(strings.TrimSpace(repo)); trimmed != "" {
+			publicSet[trimmed] = struct{}{}
+		}
+	}
+
+	var computeUsedUSD float64
+	var storageGBHours float64
 	var netCents int64
+
 	for _, item := range payload.UsageItems {
 		if !strings.EqualFold(strings.TrimSpace(item.Product), "actions") {
 			continue
 		}
+		var itemNet float64
 		if item.NetAmount != nil {
-			if math.IsNaN(*item.NetAmount) || math.IsInf(*item.NetAmount, 0) || *item.NetAmount < 0 {
+			if !validNonNegative(*item.NetAmount) {
 				return domain.Snapshot{}, badResponse(result, "an Actions usage item has an invalid netAmount")
 			}
-			netCents += int64(math.Round(*item.NetAmount * 100))
+			itemNet = *item.NetAmount
+			netCents += int64(math.Round(itemNet * 100))
 		}
-		if !strings.EqualFold(strings.TrimSpace(item.UnitType), "minutes") {
-			continue
+
+		switch {
+		case isComputeUnit(item.UnitType):
+			if item.GrossAmount == nil || !validNonNegative(*item.GrossAmount) {
+				return domain.Snapshot{}, badResponse(result, "an Actions compute item has no valid grossAmount")
+			}
+			// 公开仓库的标准免费 runner 费用会被 100% 抵扣，不消耗个人月度包含额度；
+			// 若在公开仓库使用了计费 larger runner（netAmount > 0）则仍计入。
+			if isPublicRepo(item.RepositoryName, publicSet) && itemNet == 0 {
+				continue
+			}
+			computeUsedUSD += *item.GrossAmount
+
+		case isStorageUnit(item.UnitType):
+			if item.GrossQuantity == nil || !validNonNegative(*item.GrossQuantity) {
+				return domain.Snapshot{}, badResponse(result, "an Actions storage item has no valid grossQuantity")
+			}
+			storageGBHours += *item.GrossQuantity
 		}
-		if item.GrossQuantity == nil || math.IsNaN(*item.GrossQuantity) || math.IsInf(*item.GrossQuantity, 0) || *item.GrossQuantity < 0 {
-			return domain.Snapshot{}, badResponse(result, "an Actions minutes item has no valid grossQuantity")
-		}
-		usedMinutes += *item.GrossQuantity
 	}
 
-	included := includedMinutesForPlan(payload.Plan)
-	usedRounded := int64(math.Round(usedMinutes))
-	usedPercent := 100 * usedMinutes / float64(included)
+	includedComputeCents, includedStorageBytes := includedAllowanceForPlan(payload.Plan)
+	computeUsedCents := int64(math.Round(computeUsedUSD * 100))
+	computeUsedPercent := 100 * computeUsedUSD / (float64(includedComputeCents) / 100.0)
+
+	monthHours := defaultMonthHours
+	var resetsIn, windowSec int64
+	hasWindow := !result.FetchedAt.IsZero()
+	if hasWindow {
+		resetsIn, windowSec = monthWindow(result.FetchedAt.UTC())
+		if windowSec > 0 {
+			monthHours = float64(windowSec) / 3600.0
+		}
+	}
+
+	storageUsedGB := storageGBHours / monthHours
+	storageUsedBytes := int64(math.Round(storageUsedGB * bytesPerDecimalGB))
+	storageUsedPercent := 100 * float64(storageUsedBytes) / float64(includedStorageBytes)
 
 	values := map[string]domain.Value{
-		MetricActionsRemainingPercent: domain.NumberValue(remaining(usedPercent)),
-		MetricActionsUsedSeconds:      domain.DurationValue(usedRounded * 60),
-		MetricActionsIncludedSeconds:  domain.DurationValue(included * 60),
+		MetricActionsRemainingPercent:        domain.NumberValue(remaining(computeUsedPercent)),
+		MetricActionsComputeUsedMinor:        domain.NumberValue(computeUsedCents),
+		MetricActionsComputeIncludedMinor:    domain.NumberValue(includedComputeCents),
+		MetricActionsStorageRemainingPercent: domain.NumberValue(remaining(storageUsedPercent)),
+		MetricActionsStorageUsedBytes:        domain.NumberValue(storageUsedBytes),
+		MetricActionsStorageIncludedBytes:    domain.NumberValue(includedStorageBytes),
 	}
 	if plan := strings.TrimSpace(payload.Plan); plan != "" {
 		values[MetricPlanName] = domain.TextValue(plan)
 	}
-	if !result.FetchedAt.IsZero() {
-		resetsIn, windowSec := monthWindow(result.FetchedAt.UTC())
+	if hasWindow {
 		values[MetricActionsResetsInSeconds] = domain.DurationValue(resetsIn)
 		values[MetricActionsWindowSeconds] = domain.DurationValue(windowSec)
 	}
@@ -118,11 +167,45 @@ func (a *Adapter) Normalize(result domain.FetchResult, panel domain.Panel) (doma
 	return snapshot, nil
 }
 
-func includedMinutesForPlan(plan string) int64 {
+func includedAllowanceForPlan(plan string) (computeCents, storageBytes int64) {
 	if strings.EqualFold(strings.TrimSpace(plan), "pro") {
-		return proIncludedMinutes
+		return proIncludedComputeCents, proIncludedStorageBytes
 	}
-	return freeIncludedMinutes
+	return freeIncludedComputeCents, freeIncludedStorageBytes
+}
+
+func isComputeUnit(unit string) bool {
+	switch strings.ToLower(strings.TrimSpace(unit)) {
+	case "minutes", "minute":
+		return true
+	default:
+		return false
+	}
+}
+
+func isStorageUnit(unit string) bool {
+	switch strings.ToLower(strings.TrimSpace(unit)) {
+	case "gigabyte-hours", "gigabytehours", "gb-hours", "gbhours":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPublicRepo(repoName string, publicSet map[string]struct{}) bool {
+	if len(publicSet) == 0 {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(repoName))
+	if name == "" {
+		return false
+	}
+	_, ok := publicSet[name]
+	return ok
+}
+
+func validNonNegative(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0
 }
 
 func remaining(used float64) int64 {

@@ -2,11 +2,13 @@
 package ui
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"boku/internal/domain"
+	"boku/internal/kit"
 	"boku/internal/panel"
 )
 
@@ -17,10 +19,15 @@ func IsQuota(view panel.View) bool {
 type quota struct {
 	remaining, resetsIn int64
 	windowSeconds       int64
-	usedMinutes         int64
-	includedMinutes     int64
+	usedMinor           int64
+	includedMinor       int64
+	currency            string
+	precision           int
+	usedBytes           int64
+	includedBytes       int64
 	hasLeft, hasReset   bool
-	hasUsed, hasCap     bool
+	hasMoney, hasBytes  bool
+	suppressInherited   bool
 	sawReset, sawWindow bool
 	plan                string
 	label               string
@@ -42,7 +49,11 @@ func readWindows(view panel.View) []quota {
 	var plan string
 	for _, metric := range view.Metrics {
 		if metric.Unit == domain.UnitPercent && metric.ValueType == domain.ValueTypeNumber {
-			windows = append(windows, quota{label: metric.Label, extra: len(windows) > 0})
+			windows = append(windows, quota{
+				label:             metric.Label,
+				extra:             len(windows) > 0,
+				suppressInherited: metric.Key == "actionsStorageRemainingPercent",
+			})
 		}
 		observation, ok := view.Snapshot.Observation(metric.Key)
 		// 缺失的时长仍需占位，否则缺少重置时间时，后面的周期会被误当成倒计时。
@@ -58,14 +69,6 @@ func readWindows(view panel.View) []quota {
 				found.sawWindow = true
 				if ok {
 					found.windowSeconds, _ = observation.Value.DurationSeconds()
-				}
-			case ok && metric.Key == "actionsUsedSeconds":
-				if sec, valid := observation.Value.DurationSeconds(); valid {
-					found.usedMinutes, found.hasUsed = sec/60, true
-				}
-			case ok && metric.Key == "actionsIncludedSeconds":
-				if sec, valid := observation.Value.DurationSeconds(); valid {
-					found.includedMinutes, found.hasCap = sec/60, true
 				}
 			}
 			continue
@@ -83,17 +86,41 @@ func readWindows(view panel.View) []quota {
 			continue
 		}
 		found := &windows[len(windows)-1]
-		if metric.Unit == domain.UnitPercent {
+		switch metric.Unit {
+		case domain.UnitPercent:
 			found.remaining, found.hasLeft = observation.Value.Number()
+		case domain.UnitCurrency:
+			if v, valid := observation.Value.Number(); valid {
+				switch metric.Key {
+				case "actionsComputeUsedMinor":
+					found.usedMinor = v
+					found.currency = metric.Currency
+					found.precision = metric.Precision
+				case "actionsComputeIncludedMinor":
+					found.includedMinor = v
+					found.hasMoney = v > 0
+				}
+			}
+		case domain.UnitBytes:
+			if v, valid := observation.Value.Number(); valid {
+				switch metric.Key {
+				case "actionsStorageUsedBytes":
+					found.usedBytes = v
+				case "actionsStorageIncludedBytes":
+					found.includedBytes = v
+					found.hasBytes = v > 0
+				}
+			}
 		}
 	}
 	for i := range windows {
 		windows[i].plan = plan
 	}
-	// 后面没有独立倒计时的进度条（如随订阅窗口重置的按需用量）沿用前面窗口的倒计时。
+	// 后面没有独立倒计时的进度条（如随订阅窗口重置的按需用量）沿用前面窗口的倒计时；
+	// 同月重置的存储条不再重复拼接「下次重置」。
 	if len(windows) > 0 && windows[0].hasReset {
 		for i := 1; i < len(windows); i++ {
-			if windows[i].hasLeft && !windows[i].hasReset {
+			if windows[i].hasLeft && !windows[i].hasReset && !windows[i].suppressInherited {
 				windows[i].resetsIn = windows[0].resetsIn
 				windows[i].hasReset = true
 			}
@@ -115,9 +142,20 @@ func Account(view panel.View) string {
 
 func quotaTitle(q quota, observedAt time.Time) string {
 	parts := make([]string, 0, 4)
-	if q.hasUsed && q.hasCap && q.includedMinutes > 0 {
-		parts = append(parts, strconv.FormatInt(q.usedMinutes, 10)+" / "+strconv.FormatInt(q.includedMinutes, 10)+" 分钟")
-	} else {
+	switch {
+	case q.hasMoney:
+		if q.label != "" {
+			parts = append(parts, q.label)
+		}
+		used := kit.FormatMoney(q.usedMinor, q.currency, q.precision)
+		capMoney := kit.FormatMoney(q.includedMinor, q.currency, q.precision)
+		parts = append(parts, used+" / "+capMoney)
+	case q.hasBytes:
+		if q.label != "" {
+			parts = append(parts, q.label)
+		}
+		parts = append(parts, formatGBRatio(q.usedBytes, q.includedBytes))
+	default:
 		if q.extra && q.windowSeconds <= 0 && q.label != "" {
 			parts = append(parts, q.label)
 		}
@@ -133,6 +171,12 @@ func quotaTitle(q quota, observedAt time.Time) string {
 		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+func formatGBRatio(usedBytes, includedBytes int64) string {
+	usedGB := float64(usedBytes) / 1_000_000_000.0
+	includedGB := float64(includedBytes) / 1_000_000_000.0
+	return fmt.Sprintf("%.1f / %.1f GB", usedGB, includedGB)
 }
 
 func windowLabel(seconds int64) string {

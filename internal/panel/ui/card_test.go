@@ -71,33 +71,40 @@ func TestBalancePrimaryShare(t *testing.T) {
 	}
 }
 
-func TestQuotaTitleShowsMinutesForGitHubActions(t *testing.T) {
-	observed := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
+func TestQuotaTitleShowsComputeAndStorageForGitHubActions(t *testing.T) {
+	observed := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	view := panel.View{
 		Metrics: panelgithubactions.Metrics(),
 		Snapshot: domain.Snapshot{
 			ObservedAt: observed,
 			Observations: []domain.Observation{
-				{MetricKey: panelgithubactions.MetricActionsRemainingPercent, Value: domain.NumberValue(77)},
-				{MetricKey: panelgithubactions.MetricActionsResetsInSeconds, Value: domain.DurationValue(15 * 86400)},
-				{MetricKey: panelgithubactions.MetricActionsWindowSeconds, Value: domain.DurationValue(30 * 86400)},
-				{MetricKey: panelgithubactions.MetricActionsUsedSeconds, Value: domain.DurationValue(450 * 60)},
-				{MetricKey: panelgithubactions.MetricActionsIncludedSeconds, Value: domain.DurationValue(2000 * 60)},
+				{MetricKey: panelgithubactions.MetricActionsRemainingPercent, Value: domain.NumberValue(16)},
+				{MetricKey: panelgithubactions.MetricActionsResetsInSeconds, Value: domain.DurationValue(10 * 86400)},
+				{MetricKey: panelgithubactions.MetricActionsWindowSeconds, Value: domain.DurationValue(31 * 86400)},
 				{MetricKey: panelgithubactions.MetricPlanName, Value: domain.TextValue("free")},
+				{MetricKey: panelgithubactions.MetricActionsComputeUsedMinor, Value: domain.NumberValue(1007)},
+				{MetricKey: panelgithubactions.MetricActionsComputeIncludedMinor, Value: domain.NumberValue(1200)},
+				{MetricKey: panelgithubactions.MetricActionsStorageRemainingPercent, Value: domain.NumberValue(80)},
+				{MetricKey: panelgithubactions.MetricActionsStorageUsedBytes, Value: domain.NumberValue(100_000_000)},
+				{MetricKey: panelgithubactions.MetricActionsStorageIncludedBytes, Value: domain.NumberValue(500_000_000)},
 			},
 		},
 	}
 
 	windows := readWindows(view)
-	if len(windows) != 1 {
-		t.Fatalf("len(windows) = %d, want 1", len(windows))
+	if len(windows) != 2 {
+		t.Fatalf("len(windows) = %d, want 2", len(windows))
 	}
-	title := quotaTitle(windows[0], observed)
-	if !strings.Contains(title, "450 / 2000 分钟") {
-		t.Errorf("quotaTitle = %q, want minutes summary", title)
+	computeTitle := quotaTitle(windows[0], observed)
+	if !strings.Contains(computeTitle, "Compute · $10.07 / $12.00") {
+		t.Errorf("computeTitle = %q, want USD compute summary", computeTitle)
 	}
-	if !strings.Contains(title, "下次重置") {
-		t.Errorf("quotaTitle = %q, want reset label", title)
+	if !strings.Contains(computeTitle, "下次重置") {
+		t.Errorf("computeTitle = %q, want reset label", computeTitle)
+	}
+	storageTitle := quotaTitle(windows[1], observed)
+	if storageTitle != "存储 · 0.1 / 0.5 GB" {
+		t.Errorf("storageTitle = %q, want %q", storageTitle, "存储 · 0.1 / 0.5 GB")
 	}
 	if got := Account(view); got != "Free" {
 		t.Errorf("Account = %q, want Free", got)

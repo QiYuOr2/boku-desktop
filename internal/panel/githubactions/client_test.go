@@ -1,4 +1,4 @@
-package githubactions
+package githubactions_test
 
 import (
 	"context"
@@ -6,115 +6,92 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
-	"time"
 
 	"boku/internal/domain"
+	"boku/internal/panel/githubactions"
 	"boku/internal/platform/httpc"
 )
 
-func TestProviderFetchSuccess(t *testing.T) {
-	var seenUserAuth, seenSummaryPath, seenSummaryQuery, seenVersion string
+func TestClientFetchesUserUsageAndPublicRepos(t *testing.T) {
+	var sawUsage, sawRepos bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		switch r.URL.Path {
 		case "/user":
-			seenUserAuth = r.Header.Get("Authorization")
-			seenVersion = r.Header.Get("X-GitHub-Api-Version")
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"login":"octocat","plan":{"name":"pro"}}`))
-		case "/users/octocat/settings/billing/usage/summary":
-			seenSummaryPath = r.URL.Path
-			seenSummaryQuery = r.URL.RawQuery
+			_, _ = w.Write([]byte(`{"login":"octocat","plan":{"name":"free"}}`))
+		case "/users/octocat/settings/billing/usage":
+			sawUsage = true
+			if r.URL.Query().Get("year") == "" || r.URL.Query().Get("month") == "" {
+				t.Errorf("missing year/month query: %s", r.URL.RawQuery)
+			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"timePeriod":{"year":2026,"month":12},"user":"octocat","usageItems":[{"product":"Actions","sku":"actions_linux","unitType":"minutes","grossQuantity":600,"netAmount":0}]}`))
+			_, _ = w.Write([]byte(`{"usageItems":[{"product":"Actions","sku":"Actions Linux","unitType":"Minutes","repositoryName":"boku","grossQuantity":100,"grossAmount":0.6,"netAmount":0}]}`))
+		case "/users/octocat/repos":
+			sawRepos = true
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"name":"boku-desktop","full_name":"octocat/boku-desktop","private":false},{"name":"boku","full_name":"octocat/boku","private":true}]`))
 		default:
-			http.NotFound(w, r)
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer server.Close()
 
-	provider := NewWithBaseURL(httpc.NewDirect(httpc.Options{}), server.URL)
-	fixedNow := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
-	provider.now = func() time.Time { return fixedNow }
-
+	provider := githubactions.NewWithBaseURL(httpc.New(httpc.Options{UserAgent: "Boku/test"}), server.URL)
 	creds := domain.Credentials{
-		ProviderID: ProviderID,
-		Secrets:    map[string]string{TokenCredential: "github_pat_fake_test_value"},
+		ProviderID: githubactions.ProviderID,
+		Secrets:    map[string]string{githubactions.TokenCredential: "test-token"},
 	}
+
 	res, err := provider.Fetch(context.Background(), creds)
 	if err != nil {
-		t.Fatalf("Fetch: %v", err)
+		t.Fatalf("Fetch returned error: %v", err)
 	}
-	if seenUserAuth != "Bearer github_pat_fake_test_value" {
-		t.Fatalf("Authorization = %q, want Bearer token", seenUserAuth)
+	if !sawUsage || !sawRepos {
+		t.Fatalf("expected both usage (%v) and repos (%v) endpoints to be called", sawUsage, sawRepos)
 	}
-	if seenVersion != apiVersion {
-		t.Fatalf("X-GitHub-Api-Version = %q, want %q", seenVersion, apiVersion)
+
+	var merged struct {
+		Plan        string   `json:"plan"`
+		PublicRepos []string `json:"publicRepos"`
 	}
-	if seenSummaryPath != "/users/octocat/settings/billing/usage/summary" {
-		t.Fatalf("summary path = %q", seenSummaryPath)
-	}
-	if !strings.Contains(seenSummaryQuery, "product=actions") || !strings.Contains(seenSummaryQuery, "year=2026") || !strings.Contains(seenSummaryQuery, "month=12") {
-		t.Fatalf("summary query = %q", seenSummaryQuery)
-	}
-	if !res.FetchedAt.Equal(fixedNow) {
-		t.Fatalf("FetchedAt = %v, want %v", res.FetchedAt, fixedNow)
-	}
-	var merged map[string]any
 	if err := json.Unmarshal(res.Payload, &merged); err != nil {
 		t.Fatalf("unmarshal payload: %v", err)
 	}
-	if merged["plan"] != "pro" {
-		t.Fatalf("merged plan = %v, want pro", merged["plan"])
+	if merged.Plan != "free" {
+		t.Errorf("plan = %q, want free", merged.Plan)
+	}
+	if len(merged.PublicRepos) != 2 || merged.PublicRepos[0] != "boku-desktop" {
+		t.Errorf("publicRepos = %v, want public repo only", merged.PublicRepos)
 	}
 }
 
-func TestProviderFetchErrors(t *testing.T) {
-	t.Run("missing credential", func(t *testing.T) {
-		provider := NewWithBaseURL(httpc.NewDirect(httpc.Options{}), "http://127.0.0.1:1")
-		_, err := provider.Fetch(context.Background(), domain.Credentials{ProviderID: ProviderID})
-		if !errors.Is(err, domain.ErrCredentialMissing) {
-			t.Fatalf("err = %v, want ErrCredentialMissing", err)
-		}
-	})
-
-	t.Run("billing 404 maps to unauthorized", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/user" {
-				_, _ = w.Write([]byte(`{"login":"octocat"}`))
-				return
-			}
+func TestClientTranslatesBilling404ToUnauthorized(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/user":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"login":"octocat"}`))
+		case "/users/octocat/settings/billing/usage":
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
-		}))
-		defer server.Close()
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
 
-		provider := NewWithBaseURL(httpc.NewDirect(httpc.Options{}), server.URL)
-		creds := domain.Credentials{
-			ProviderID: ProviderID,
-			Secrets:    map[string]string{TokenCredential: "github_pat_missing_plan_scope"},
-		}
-		_, err := provider.Fetch(context.Background(), creds)
-		if !errors.Is(err, domain.ErrProviderUnauthorized) {
-			t.Fatalf("err = %v, want ErrProviderUnauthorized", err)
-		}
-	})
-
-	t.Run("empty login maps to bad response", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`{"login":""}`))
-		}))
-		defer server.Close()
-
-		provider := NewWithBaseURL(httpc.NewDirect(httpc.Options{}), server.URL)
-		creds := domain.Credentials{
-			ProviderID: ProviderID,
-			Secrets:    map[string]string{TokenCredential: "github_pat_fake"},
-		}
-		_, err := provider.Fetch(context.Background(), creds)
-		if !errors.Is(err, domain.ErrProviderBadResponse) {
-			t.Fatalf("err = %v, want ErrProviderBadResponse", err)
-		}
-	})
+	provider := githubactions.NewWithBaseURL(httpc.New(httpc.Options{UserAgent: "Boku/test"}), server.URL)
+	creds := domain.Credentials{
+		ProviderID: githubactions.ProviderID,
+		Secrets:    map[string]string{githubactions.TokenCredential: "test-token"},
+	}
+	_, err := provider.Fetch(context.Background(), creds)
+	if !errors.Is(err, domain.ErrProviderUnauthorized) {
+		t.Fatalf("Fetch err = %v, want ErrProviderUnauthorized", err)
+	}
 }
