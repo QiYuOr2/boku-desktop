@@ -1,4 +1,4 @@
-// 本文件向 GitHub REST API 查询当前账号当月的 GitHub Actions 用量汇总。
+// 本文件向 GitHub REST API 查询当前账号当月的 GitHub Actions 用量明细与公开仓库名单。
 // 只做 HTTP 与错误翻译；数字聚合与配额换算属于 adapter.go。
 package githubactions
 
@@ -22,9 +22,11 @@ const (
 	apiVersion        = "2022-11-28"
 	acceptHeader      = "application/vnd.github+json"
 	minRefreshSeconds = 60
+	maxPublicRepoPage = 5
+	reposPerPage      = 100
 )
 
-// Provider 请求 GitHub 当前用户身份与当月 Actions 账单汇总。
+// Provider 请求 GitHub 当前用户身份、公开仓库列表与当月 Actions 账单明细。
 type Provider struct {
 	client  *httpc.Client
 	baseURL string
@@ -54,7 +56,7 @@ func (p *Provider) Descriptor() domain.ProviderDescriptor {
 		CredentialKeys:    []string{TokenCredential},
 		DocsURL:           contract.DocsURL,
 		UsageURL:          UsageURL,
-		Endpoint:          p.baseURL + "/users/{username}/settings/billing/usage/summary",
+		Endpoint:          p.baseURL + "/users/{username}/settings/billing/usage",
 		MinRefreshSeconds: minRefreshSeconds,
 	}
 }
@@ -68,7 +70,14 @@ type userPlan struct {
 	Name string `json:"name"`
 }
 
-// Fetch 先通过 GET /user 确定当前账号 login 与套餐，再查询当月 Actions 用量汇总。
+type publicRepo struct {
+	Name     string `json:"name"`
+	FullName string `json:"full_name"`
+	Private  bool   `json:"private"`
+}
+
+// Fetch 先通过 GET /user 确定当前账号 login 与套餐，再查询当月账单明细，
+// 并尽力拉取当前账号的公开仓库名单供 adapter 排除公开仓库免费 runner 用量。
 func (p *Provider) Fetch(ctx context.Context, creds domain.Credentials) (domain.FetchResult, error) {
 	token, err := creds.Secret(TokenCredential)
 	if err != nil {
@@ -95,13 +104,12 @@ func (p *Provider) Fetch(ctx context.Context, creds domain.Credentials) (domain.
 
 	now := p.now().UTC()
 	query := url.Values{}
-	query.Set("product", "actions")
 	query.Set("year", strconv.Itoa(now.Year()))
 	query.Set("month", strconv.Itoa(int(now.Month())))
-	summaryURL := fmt.Sprintf("%s/users/%s/settings/billing/usage/summary?%s",
+	usageURL := fmt.Sprintf("%s/users/%s/settings/billing/usage?%s",
 		p.baseURL, url.PathEscape(login), query.Encode())
 
-	result, err := p.client.GetJSON(ctx, summaryURL, headers)
+	result, err := p.client.GetJSON(ctx, usageURL, headers)
 	if err != nil {
 		// GitHub 在 token 缺少 Plan(read) 或 user scope 时对账单接口返回 404，而非 403。
 		var bad *domain.BadResponseError
@@ -118,26 +126,79 @@ func (p *Provider) Fetch(ctx context.Context, creds domain.Credentials) (domain.
 	if user.Plan != nil {
 		planName = strings.TrimSpace(user.Plan.Name)
 	}
-	if planName != "" {
-		merged, mergeErr := attachPlan(result.Payload, planName)
+	publicRepos := p.fetchPublicRepos(ctx, login, headers)
+
+	if planName != "" || len(publicRepos) > 0 {
+		merged, mergeErr := attachMetadata(result.Payload, planName, publicRepos)
 		if mergeErr != nil {
-			return domain.FetchResult{}, badResponse(result, "the billing summary is not a JSON object: %v", mergeErr)
+			return domain.FetchResult{}, badResponse(result, "the billing usage report is not a JSON object: %v", mergeErr)
 		}
 		result.Payload = merged
 	}
 	return result, nil
 }
 
-func attachPlan(raw []byte, plan string) ([]byte, error) {
+// fetchPublicRepos 尽力查询该用户的公开仓库名；失败时不阻断主账单刷新。
+func (p *Provider) fetchPublicRepos(ctx context.Context, login string, headers map[string]string) []string {
+	var names []string
+	seen := make(map[string]struct{})
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		lower := strings.ToLower(trimmed)
+		if _, ok := seen[lower]; ok {
+			return
+		}
+		seen[lower] = struct{}{}
+		names = append(names, trimmed)
+	}
+
+	for page := 1; page <= maxPublicRepoPage; page++ {
+		repoURL := fmt.Sprintf("%s/users/%s/repos?type=owner&per_page=%d&page=%d",
+			p.baseURL, url.PathEscape(login), reposPerPage, page)
+		res, err := p.client.GetJSON(ctx, repoURL, headers)
+		if err != nil {
+			break
+		}
+		var repos []publicRepo
+		if err := json.Unmarshal(res.Payload, &repos); err != nil {
+			break
+		}
+		for _, repo := range repos {
+			if repo.Private {
+				continue
+			}
+			add(repo.Name)
+			add(repo.FullName)
+		}
+		if len(repos) < reposPerPage {
+			break
+		}
+	}
+	return names
+}
+
+func attachMetadata(raw []byte, plan string, publicRepos []string) ([]byte, error) {
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, err
 	}
-	encoded, err := json.Marshal(plan)
-	if err != nil {
-		return nil, err
+	if plan != "" {
+		encoded, err := json.Marshal(plan)
+		if err != nil {
+			return nil, err
+		}
+		body["plan"] = encoded
 	}
-	body["plan"] = encoded
+	if len(publicRepos) > 0 {
+		encoded, err := json.Marshal(publicRepos)
+		if err != nil {
+			return nil, err
+		}
+		body["publicRepos"] = encoded
+	}
 	return json.Marshal(body)
 }
 

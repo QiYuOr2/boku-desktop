@@ -1,5 +1,5 @@
 // Package githubactions 提供 GitHub Actions 月度额度：展示它的面板、请求 GitHub
-// Enhanced Billing Platform 汇总接口的客户端，以及纯函数映射。
+// Enhanced Billing Platform 明细接口的客户端，以及纯函数映射。
 //
 // 包内按代码性质分文件：spec.go 是配置，client.go 出网并做错误翻译，adapter.go 是
 // 响应的纯函数（不得读时钟、开文件或发请求）。
@@ -14,29 +14,35 @@ const (
 	ProviderID      = contract.ProviderID
 	TokenCredential = contract.TokenCredential
 	PanelID         = "0198a1b2-0000-7000-8000-000000000005"
-	// RefreshEverySeconds 是读数新鲜时长：GitHub 账单汇总按月聚合，10 分钟刷新一次即可。
+	// RefreshEverySeconds 是读数新鲜时长：GitHub 账单按小时聚合，10 分钟刷新一次即可。
 	RefreshEverySeconds = 600
 	UsageURL            = "https://github.com/settings/billing"
 )
 
 const (
-	MetricActionsRemainingPercent = "actionsRemainingPercent"
-	MetricActionsResetsInSeconds  = "actionsResetsInSeconds"
-	MetricActionsWindowSeconds    = "actionsWindowSeconds"
-	MetricPlanName                = "planName"
-	MetricActionsUsedSeconds      = "actionsUsedSeconds"
-	MetricActionsIncludedSeconds  = "actionsIncludedSeconds"
+	MetricActionsRemainingPercent        = "actionsRemainingPercent"
+	MetricActionsResetsInSeconds         = "actionsResetsInSeconds"
+	MetricActionsWindowSeconds           = "actionsWindowSeconds"
+	MetricPlanName                       = "planName"
+	MetricActionsComputeUsedMinor        = "actionsComputeUsedMinor"
+	MetricActionsComputeIncludedMinor    = "actionsComputeIncludedMinor"
+	MetricActionsStorageRemainingPercent = "actionsStorageRemainingPercent"
+	MetricActionsStorageUsedBytes        = "actionsStorageUsedBytes"
+	MetricActionsStorageIncludedBytes    = "actionsStorageIncludedBytes"
 )
 
-// OptionalMetricKeys 列出端点或账号套餐可能省略的观测。顺序与额度卡读取顺序一致：
-// 先重置倒计时与周期，再套餐名，最后已用与包含时长。
+// OptionalMetricKeys 列出面板可选指标。顺序与额度卡读取顺序一致：
+// 第一段为 Compute（倒计时、周期、套餐、美元已用/包含），第二段为 Actions 存储（百分比、字节已用/包含）。
 func OptionalMetricKeys() []string {
 	return []string{
 		MetricActionsResetsInSeconds,
 		MetricActionsWindowSeconds,
 		MetricPlanName,
-		MetricActionsUsedSeconds,
-		MetricActionsIncludedSeconds,
+		MetricActionsComputeUsedMinor,
+		MetricActionsComputeIncludedMinor,
+		MetricActionsStorageRemainingPercent,
+		MetricActionsStorageUsedBytes,
+		MetricActionsStorageIncludedBytes,
 	}
 }
 
@@ -59,7 +65,7 @@ func Metrics() []domain.Metric {
 	return []domain.Metric{
 		{
 			Key:        MetricActionsRemainingPercent,
-			Label:      "剩余额度",
+			Label:      "Compute",
 			Unit:       domain.UnitPercent,
 			ValueType:  domain.ValueTypeNumber,
 			Comparison: domain.ComparisonHigherIsBetter,
@@ -86,23 +92,48 @@ func Metrics() []domain.Metric {
 			Comparison: domain.ComparisonNone,
 		},
 		{
-			Key:        MetricActionsUsedSeconds,
-			Label:      "已用时长",
-			Unit:       domain.UnitSeconds,
-			ValueType:  domain.ValueTypeDuration,
+			Key:        MetricActionsComputeUsedMinor,
+			Label:      "算力已用",
+			Unit:       domain.UnitCurrency,
+			Currency:   "USD",
+			Precision:  2,
+			ValueType:  domain.ValueTypeNumber,
 			Comparison: domain.ComparisonLowerIsBetter,
 		},
 		{
-			Key:        MetricActionsIncludedSeconds,
-			Label:      "月度包含",
-			Unit:       domain.UnitSeconds,
-			ValueType:  domain.ValueTypeDuration,
+			Key:        MetricActionsComputeIncludedMinor,
+			Label:      "算力包含",
+			Unit:       domain.UnitCurrency,
+			Currency:   "USD",
+			Precision:  2,
+			ValueType:  domain.ValueTypeNumber,
+			Comparison: domain.ComparisonNone,
+		},
+		{
+			Key:        MetricActionsStorageRemainingPercent,
+			Label:      "存储",
+			Unit:       domain.UnitPercent,
+			ValueType:  domain.ValueTypeNumber,
+			Comparison: domain.ComparisonHigherIsBetter,
+		},
+		{
+			Key:        MetricActionsStorageUsedBytes,
+			Label:      "存储已用",
+			Unit:       domain.UnitBytes,
+			ValueType:  domain.ValueTypeNumber,
+			Comparison: domain.ComparisonLowerIsBetter,
+		},
+		{
+			Key:        MetricActionsStorageIncludedBytes,
+			Label:      "存储包含",
+			Unit:       domain.UnitBytes,
+			ValueType:  domain.ValueTypeNumber,
 			Comparison: domain.ComparisonNone,
 		},
 	}
 }
 
-// Metric 按 key 返回指标定义，以及它是否属于本面板。
+// Metric 按键名查找指标定义。
 func Metric(key string) (domain.Metric, bool) {
 	for _, metric := range Metrics() {
 		if metric.Key == key {

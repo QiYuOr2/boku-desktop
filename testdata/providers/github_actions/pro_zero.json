@@ -1,10 +1,4 @@
 {
-  "timePeriod": {
-    "year": 2026,
-    "month": 12
-  },
-  "user": "octocat",
   "plan": "pro",
-  "product": "actions",
   "usageItems": []
 }
