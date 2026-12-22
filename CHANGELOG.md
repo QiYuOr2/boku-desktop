@@ -4,6 +4,6 @@
 正文与更新的说明，所以它必须和 `docs/releases/<version>.md` 同步（那是私有仓库里的
 完整记录，公开仓库镜像不到）。写新版本时把上一节换成新的一节，不要往下堆历史。
 
-## 0.7.5
+## 0.7.6
 
-- **GitHub Actions 额度面板升级为 Compute + 存储双进度条**：改调明细账单接口并排除公开仓库免费 runner 用量，主进度条按美元展示私有算力消耗（Free `$12.00` / Pro `$18.00`），副进度条按当月小时数换算展示 Actions 存储用量（Free `0.5 GB` / Pro `1.0 GB`），与 GitHub 账单页口径保持一致。
+- **修复 GitHub Actions 存储条目字段读取错误**：明细账单接口 `/users/{username}/settings/billing/usage` 返回的用量字段名为 `quantity`（而非汇总接口的 `grossQuantity`），修正适配器读取逻辑后恢复 Actions Compute 与存储双进度条正常展示。

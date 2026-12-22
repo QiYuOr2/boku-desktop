@@ -32,16 +32,25 @@ type usageReportResponse struct {
 }
 
 type usageItem struct {
+	Date             string   `json:"date"`
 	Product          string   `json:"product"`
 	SKU              string   `json:"sku"`
 	UnitType         string   `json:"unitType"`
 	RepositoryName   string   `json:"repositoryName"`
+	Quantity         *float64 `json:"quantity"`
 	GrossQuantity    *float64 `json:"grossQuantity"`
 	GrossAmount      *float64 `json:"grossAmount"`
 	DiscountQuantity *float64 `json:"discountQuantity"`
 	DiscountAmount   *float64 `json:"discountAmount"`
 	NetQuantity      *float64 `json:"netQuantity"`
 	NetAmount        *float64 `json:"netAmount"`
+}
+
+func (u usageItem) resolvedQuantity() *float64 {
+	if u.Quantity != nil {
+		return u.Quantity
+	}
+	return u.GrossQuantity
 }
 
 type Adapter struct{}
@@ -96,10 +105,11 @@ func (a *Adapter) Normalize(result domain.FetchResult, panel domain.Panel) (doma
 			computeUsedUSD += *item.GrossAmount
 
 		case isStorageUnit(item.UnitType):
-			if item.GrossQuantity == nil || !validNonNegative(*item.GrossQuantity) {
-				return domain.Snapshot{}, badResponse(result, "an Actions storage item has no valid grossQuantity")
+			qty := item.resolvedQuantity()
+			if qty == nil || !validNonNegative(*qty) {
+				return domain.Snapshot{}, badResponse(result, "an Actions storage item has no valid quantity")
 			}
-			storageGBHours += *item.GrossQuantity
+			storageGBHours += *qty
 		}
 	}
 
