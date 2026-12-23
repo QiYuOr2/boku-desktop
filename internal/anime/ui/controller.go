@@ -32,13 +32,8 @@ func (s *ViewModel) saveAnime(enabled bool) {
 	if s.service == nil {
 		return
 	}
-	minutes, err := strconv.Atoi(strings.TrimSpace(s.animeRefreshInput))
-	if err != nil {
-		s.host.Status("动画设置未保存：刷新间隔必须是数字。")
-		s.host.Refresh()
-		return
-	}
 	service, host, username := s.service, s.host, s.animeUsername
+	minutes := service.RefreshMinutes()
 	go func() {
 		err := service.Configure(context.Background(), enabled, username, minutes)
 		if err == nil && enabled && strings.TrimSpace(username) != "" {

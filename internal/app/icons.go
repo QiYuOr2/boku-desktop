@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"boku/internal/app/assets"
+	"boku/internal/presentation"
 )
 
 // appIcons holds all parsed SVG marks shared across the tray flyout,
@@ -13,6 +14,9 @@ import (
 type appIcons struct {
 	deepseekMark     *ui.SVG
 	codexMark        *ui.SVG
+	antigravityMark  *ui.SVG
+	smartEnergyMark  *ui.SVG
+	cloudMark        *ui.SVG
 	grokMark         *ui.SVG
 	githubMark       *ui.SVG
 	gaugeMark        *ui.SVG
@@ -63,61 +67,69 @@ type appIcons struct {
 func loadAppIcons() (appIcons, error) {
 	var icons appIcons
 	specs := []struct {
-		name string
-		raw  func() []byte
-		dst  **ui.SVG
+		name    string
+		raw     func() []byte
+		dst     **ui.SVG
+		layered presentation.LayeredKind
 	}{
-		{"DeepSeek", assets.DeepSeek, &icons.deepseekMark},
-		{"placeholder", assets.Gauge, &icons.gaugeMark},
-		{"Codex", assets.Codex, &icons.codexMark},
-		{"Grok", assets.Grok, &icons.grokMark},
-		{"GitHub", assets.GitHub, &icons.githubMark},
-		{"TV", assets.TV, &icons.tvMark},
-		{"Bilibili", assets.TVBilibili, &icons.bilibiliMark},
-		{"chevron-right", assets.ChevronRight, &icons.chevronRightMark},
-		{"clipboard", assets.Clipboard, &icons.clipboardMark},
-		{"refresh", assets.Refresh, &icons.refreshMark},
-		{"history text", assets.HistoryText, &icons.historyText},
-		{"history image", assets.HistoryImage, &icons.historyImage},
-		{"history link", assets.HistoryLink, &icons.historyLink},
-		{"history code", assets.HistoryCode, &icons.historyCode},
-		{"settings", assets.Settings, &icons.settingsMark},
-		{"diary", assets.Diary, &icons.diaryMark},
-		{"flash", assets.Lightbulb, &icons.flashMark},
-		{"quit", assets.Quit, &icons.quitMark},
-		{"screenshot", assets.Screenshot, &icons.screenshotMark},
-		{"QR", assets.QR, &icons.qrMark},
-		{"QR wifi", assets.QRWiFi, &icons.qrWiFiMark},
-		{"QR shield", assets.QRShield, &icons.qrShieldMark},
-		{"QR mail", assets.QRMail, &icons.qrMailMark},
-		{"QR phone", assets.QRPhone, &icons.qrPhoneMark},
-		{"copy", assets.Copy, &icons.copyMark},
-		{"pin", assets.Pin, &icons.pinMark},
-		{"close", assets.Close, &icons.closeMark},
-		{"command", assets.Command, &icons.commandMark},
-		{"return", assets.Return, &icons.returnMark},
-		{"translation", assets.Translate, &icons.translationMark},
-		{"live translation", assets.Live, &icons.liveMark},
-		{"key", assets.Key, &icons.keyMark},
-		{"info", assets.Info, &icons.infoMark},
-		{"layout", assets.Layout, &icons.layoutMark},
-		{"sliders", assets.Sliders, &icons.slidersMark},
-		{"eye", assets.Eye, &icons.eyeMark},
-		{"hidden eye", assets.EyeOff, &icons.eyeOffMark},
-		{"drag", assets.Grip, &icons.gripMark},
-		{"playtime", assets.Steam, &icons.steamMark},
-		{"DualSense", assets.DualSense, &icons.dualSenseMark},
-		{"Switch Pro", assets.SwitchPro, &icons.switchProMark},
-		{"Xbox", assets.Xbox, &icons.xboxMark},
-		{"window minimize", assets.WindowMinimize, &icons.windowMinMark},
-		{"window maximize", assets.WindowMaximize, &icons.windowMaxMark},
-		{"window restore", assets.WindowRestore, &icons.windowResMark},
-		{"window close", assets.WindowClose, &icons.windowCloseMark},
+		{"DeepSeek", assets.DeepSeek, &icons.deepseekMark, presentation.LayeredNone},
+		{"placeholder", assets.Gauge, &icons.gaugeMark, presentation.LayeredNone},
+		{"Codex", assets.Codex, &icons.codexMark, presentation.LayeredNone},
+		{"Antigravity", assets.Antigravity, &icons.antigravityMark, presentation.LayeredNone},
+		{"SmartEnergy", assets.SmartEnergy, &icons.smartEnergyMark, presentation.LayeredNone},
+		{"Cloud", assets.Cloud, &icons.cloudMark, presentation.LayeredNone},
+		{"Grok", assets.Grok, &icons.grokMark, presentation.LayeredNone},
+		{"GitHub", assets.GitHub, &icons.githubMark, presentation.LayeredNone},
+		{"TV", assets.TV, &icons.tvMark, presentation.LayeredNone},
+		{"Bilibili", assets.TVBilibili, &icons.bilibiliMark, presentation.LayeredNone},
+		{"chevron-right", assets.ChevronRight, &icons.chevronRightMark, presentation.LayeredNone},
+		{"clipboard", assets.Clipboard, &icons.clipboardMark, presentation.LayeredClipboard},
+		{"refresh", assets.Refresh, &icons.refreshMark, presentation.LayeredNone},
+		{"history text", assets.HistoryText, &icons.historyText, presentation.LayeredNone},
+		{"history image", assets.HistoryImage, &icons.historyImage, presentation.LayeredNone},
+		{"history link", assets.HistoryLink, &icons.historyLink, presentation.LayeredNone},
+		{"history code", assets.HistoryCode, &icons.historyCode, presentation.LayeredNone},
+		{"settings", assets.Settings, &icons.settingsMark, presentation.LayeredGear},
+		{"diary", assets.Diary, &icons.diaryMark, presentation.LayeredBookFlip},
+		{"flash", assets.Lightbulb, &icons.flashMark, presentation.LayeredStickyNote},
+		{"quit", assets.Quit, &icons.quitMark, presentation.LayeredExitArrow},
+		{"screenshot", assets.Screenshot, &icons.screenshotMark, presentation.LayeredCameraShutter},
+		{"QR", assets.QR, &icons.qrMark, presentation.LayeredQRScan},
+		{"QR wifi", assets.QRWiFi, &icons.qrWiFiMark, presentation.LayeredNone},
+		{"QR shield", assets.QRShield, &icons.qrShieldMark, presentation.LayeredNone},
+		{"QR mail", assets.QRMail, &icons.qrMailMark, presentation.LayeredNone},
+		{"QR phone", assets.QRPhone, &icons.qrPhoneMark, presentation.LayeredNone},
+		{"copy", assets.Copy, &icons.copyMark, presentation.LayeredCopySheets},
+		{"pin", assets.Pin, &icons.pinMark, presentation.LayeredNone},
+		{"close", assets.Close, &icons.closeMark, presentation.LayeredNone},
+		{"command", assets.Command, &icons.commandMark, presentation.LayeredNone},
+		{"return", assets.Return, &icons.returnMark, presentation.LayeredNone},
+		{"translation", assets.Translate, &icons.translationMark, presentation.LayeredNone},
+		{"live translation", assets.Live, &icons.liveMark, presentation.LayeredNone},
+		{"key", assets.Key, &icons.keyMark, presentation.LayeredKeyTurn},
+		{"info", assets.Info, &icons.infoMark, presentation.LayeredNone},
+		{"layout", assets.Layout, &icons.layoutMark, presentation.LayeredGridBreathe},
+		{"sliders", assets.Sliders, &icons.slidersMark, presentation.LayeredNone},
+		{"eye", assets.Eye, &icons.eyeMark, presentation.LayeredNone},
+		{"hidden eye", assets.EyeOff, &icons.eyeOffMark, presentation.LayeredNone},
+		{"drag", assets.Grip, &icons.gripMark, presentation.LayeredNone},
+		{"playtime", assets.Steam, &icons.steamMark, presentation.LayeredNone},
+		{"DualSense", assets.DualSense, &icons.dualSenseMark, presentation.LayeredNone},
+		{"Switch Pro", assets.SwitchPro, &icons.switchProMark, presentation.LayeredNone},
+		{"Xbox", assets.Xbox, &icons.xboxMark, presentation.LayeredNone},
+		{"window minimize", assets.WindowMinimize, &icons.windowMinMark, presentation.LayeredNone},
+		{"window maximize", assets.WindowMaximize, &icons.windowMaxMark, presentation.LayeredNone},
+		{"window restore", assets.WindowRestore, &icons.windowResMark, presentation.LayeredNone},
+		{"window close", assets.WindowClose, &icons.windowCloseMark, presentation.LayeredNone},
 	}
 	for _, spec := range specs {
-		svg, err := ui.ParseSVG(spec.raw())
+		raw := spec.raw()
+		svg, err := ui.ParseSVG(raw)
 		if err != nil {
 			return appIcons{}, fmt.Errorf("app: parse the %s mark: %w", spec.name, err)
+		}
+		if spec.layered != presentation.LayeredNone {
+			presentation.RegisterLayeredIcon(svg, raw, spec.layered)
 		}
 		*spec.dst = svg
 	}

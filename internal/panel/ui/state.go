@@ -10,13 +10,16 @@ import (
 )
 
 type State struct {
-	panelService                                                          *panel.Panels
-	host                                                                  presentation.Host
-	openSettings                                                          func()
-	deepseekMark, codexMark, grokMark, githubMark, gaugeMark, refreshMark *ui.SVG
-	dark, detailsOpen                                                     bool
-	loginNotice                                                           string
-	device                                                                deviceLogin
+	panelService           *panel.Panels
+	host                   presentation.Host
+	openSettings           func()
+	gaugeMark, refreshMark *ui.SVG
+	meta                   map[string]ProviderMeta
+	dark, detailsOpen      bool
+	loginNotices           map[string]string
+	cliPathInputs          map[string]*string
+	cliPathStatus          map[string]string
+	device                 deviceLogin
 }
 
 type deviceLogin struct {
@@ -29,23 +32,63 @@ type deviceLogin struct {
 	notice     string
 }
 
-func New(service *panel.Panels, host presentation.Host, open func(), deepseek, codex, grok, github, gauge, refresh *ui.SVG) *State {
-	return &State{panelService: service, host: host, openSettings: open, deepseekMark: deepseek, codexMark: codex, grokMark: grok, githubMark: github, gaugeMark: gauge, refreshMark: refresh}
+func New(service *panel.Panels, host presentation.Host, open func(), gauge, refresh *ui.SVG, catalog map[string]ProviderMeta) *State {
+	copied := make(map[string]ProviderMeta, len(catalog))
+	for k, v := range catalog {
+		copied[k] = v
+	}
+	return &State{
+		panelService:  service,
+		host:          host,
+		openSettings:  open,
+		gaugeMark:     gauge,
+		refreshMark:   refresh,
+		meta:          copied,
+		loginNotices:  make(map[string]string),
+		cliPathInputs: make(map[string]*string),
+		cliPathStatus: make(map[string]string),
+	}
+}
+
+func (s *State) ProviderMeta(providerID string) (ProviderMeta, bool) {
+	if s == nil {
+		return ProviderMeta{}, false
+	}
+	m, ok := s.meta[providerID]
+	return m, ok
+}
+
+func (s *State) loginNoticeFor(providerID string) string {
+	if s.loginNotices == nil {
+		return ""
+	}
+	return s.loginNotices[providerID]
+}
+
+func (s *State) setLoginNotice(providerID, text string) {
+	if s.loginNotices == nil {
+		s.loginNotices = make(map[string]string)
+	}
+	if text == "" {
+		delete(s.loginNotices, providerID)
+		return
+	}
+	s.loginNotices[providerID] = text
 }
 
 func (s *State) Refresh() { s.host.Refresh() }
 
 func (s *State) startCredentialLogin(providerID, name string) {
-	s.loginNotice = ""
+	s.setLoginNotice(providerID, "")
 	s.Refresh()
 	service, host := s.panelService, s.host
 	go func() {
 		err := service.StartCredentialLogin(providerID)
 		host.OnMain(func() {
 			if err != nil {
-				s.loginNotice = loginFailure(err, name)
+				s.setLoginNotice(providerID, loginFailure(err, name))
 			} else {
-				s.loginNotice = "已在终端里打开登录；完成后点刷新。"
+				s.setLoginNotice(providerID, "已在终端里打开登录；完成后点刷新。")
 			}
 			s.Refresh()
 		})
@@ -58,7 +101,7 @@ func (s *State) SettingsView(c *ui.Context) {
 	}
 	for _, item := range s.panelService.OptionalPanels() {
 		on := item.On
-		label, note := switchCopy(item)
+		label, note := s.switchCopy(item)
 		presentation.SettingsDivider(c)
 		presentation.SettingsRow(c, func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(presentation.GroupGap).Children(func() {
@@ -78,6 +121,9 @@ func (s *State) SettingsView(c *ui.Context) {
 					ui.Spacer(c)
 				})
 			}
+			if item.On && s.panelService.HasCLIPath(item.Panel.ProviderID) {
+				s.cliPathSettingsBlock(c, item.Panel.ProviderID, item.Panel.ID)
+			}
 		})
 	}
 }
@@ -94,17 +140,90 @@ func (s *State) setPanelOn(id string, on bool) {
 	s.Refresh()
 }
 
-func switchCopy(item panel.OptionalPanel) (string, string) {
-	switch item.Panel.ProviderID {
-	case "codex":
-		return "本地 Codex 额度监控", "读取本机 Codex 命令行的登录状态，在悬浮窗显示额度；关闭后不再读取。"
-	case "grok":
-		return "Grok 额度", "用 xAI 设备码登录后，在悬浮窗显示订阅额度；关闭后不再请求，也不退出登录。"
-	case "github_actions":
-		return "GitHub Actions 额度", "使用 Fine-grained PAT（仅需 Plan 只读权限）读取当月 Actions 分钟数用量；关闭后不再请求。"
-	default:
-		return item.Panel.Title, "关闭后悬浮窗不再显示它，也不再读取它的数据。"
+func (s *State) cliPathSettingsBlock(c *ui.Context, providerID, panelID string) {
+	if s.cliPathInputs == nil {
+		s.cliPathInputs = make(map[string]*string)
 	}
+	if s.cliPathStatus == nil {
+		s.cliPathStatus = make(map[string]string)
+	}
+	inputPtr, initialized := s.cliPathInputs[providerID]
+	if !initialized {
+		custom, resolved, ok := s.panelService.CLIPath(providerID)
+		val := custom
+		inputPtr = &val
+		s.cliPathInputs[providerID] = inputPtr
+		if ok {
+			s.cliPathStatus[providerID] = "已检测到：" + resolved
+		} else {
+			s.cliPathStatus[providerID] = "未检测到命令行工具，可填写完整路径后点击保存或重新扫描。"
+		}
+	}
+	statusText := s.cliPathStatus[providerID]
+
+	ui.Column(c).FillWidth().Gap(float32(6)).Padding(float32(4), 0, 0, 0).Children(func() {
+		if statusText != "" {
+			ui.Text(c, statusText).
+				FontSize(float32(11.5)).
+				Font(presentation.MonoFontFamily).
+				TextColor(presentation.ColorTextMuted).
+				Wrap()
+		}
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(presentation.FieldGap).Children(func() {
+			field := ui.TextInput(c, inputPtr).Placeholder("留空自动扫描，或填写 agy 可执行文件 / bin 目录路径").SingleLine()
+			field.OnSubmit(func() { s.saveCLIPath(providerID, panelID, *inputPtr) })
+			presentation.InputFrame(c, field).Grow(1).Font(presentation.MonoFontFamily)
+			if presentation.DesignButton(c, "保存", presentation.ButtonSecondary).Shrink(0).Clicked() {
+				s.saveCLIPath(providerID, panelID, *inputPtr)
+			}
+			if presentation.DesignButton(c, "重新扫描", presentation.ButtonSecondary).Shrink(0).Clicked() {
+				s.rescanCLIPath(providerID, panelID)
+			}
+		})
+	})
+}
+
+func (s *State) saveCLIPath(providerID, panelID, path string) {
+	service, host := s.panelService, s.host
+	go func() {
+		resolved, ok, err := service.SetCLIPath(context.Background(), providerID, path)
+		host.OnMain(func() {
+			if err != nil {
+				s.cliPathStatus[providerID] = "路径未写入设置文件：" + presentation.FriendlyError(err)
+			} else if ok {
+				s.cliPathStatus[providerID] = "已检测到：" + resolved
+				s.setLoginNotice(providerID, "")
+				s.RefreshPanelAsync(panelID, true)
+			} else {
+				s.cliPathStatus[providerID] = "未在该路径找到可执行文件，请检查路径或留空后点「重新扫描」。"
+			}
+			s.Refresh()
+		})
+	}()
+}
+
+func (s *State) rescanCLIPath(providerID, panelID string) {
+	service, host := s.panelService, s.host
+	go func() {
+		resolved, ok := service.ScanCLIPath(providerID)
+		host.OnMain(func() {
+			if ok {
+				s.cliPathStatus[providerID] = "已检测到：" + resolved
+				s.setLoginNotice(providerID, "")
+				s.RefreshPanelAsync(panelID, true)
+			} else {
+				s.cliPathStatus[providerID] = "重新扫描未找到 agy，请确认已安装或手动填写路径。"
+			}
+			s.Refresh()
+		})
+	}()
+}
+
+func (s *State) switchCopy(item panel.OptionalPanel) (string, string) {
+	if meta, ok := s.meta[item.Panel.ProviderID]; ok && meta.SwitchLabel != "" {
+		return meta.SwitchLabel, meta.SwitchNote
+	}
+	return item.Panel.Title, "关闭后悬浮窗不再显示它，也不再读取它的数据。"
 }
 
 func (s *State) startDeviceLogin(providerID, panelID string) {

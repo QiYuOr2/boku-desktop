@@ -18,11 +18,11 @@ func (s *State) quickLayoutBlocks(c *ui.Context) {
 	}
 	for i := 0; i < len(visible); {
 		id := visible[i]
-		if isQuickQuotaBlock(id) {
-			// 相邻的 AI 额度模块（DeepSeek / Codex / Grok）合入同一张白卡，内部用 1px 细线分隔，
+		if s.isProviderBlock(id) {
+			// 相邻的额度/余额面板合入同一张白卡，内部用 1px 细线分隔，
 			// 同时完全尊重用户在悬浮窗布局中拖拽调整的顺序。
 			end := i + 1
-			for end < len(visible) && isQuickQuotaBlock(visible[end]) {
+			for end < len(visible) && s.isProviderBlock(visible[end]) {
 				end++
 			}
 			group := visible[i:end]
@@ -52,25 +52,28 @@ func (s *State) quickLayoutBlocks(c *ui.Context) {
 	}
 }
 
-func isQuickQuotaBlock(id string) bool {
-	return id == "deepseek" || id == "codex" || id == "grok" || id == "github_actions"
-}
-
 func flyoutCard(c *ui.Context, body func()) {
-	ui.Column(c).
+	presentation.CardSurface(ui.Column(c).
 		FillWidth().
 		Background(presentation.ColorSurface).
 		Border(1, presentation.ColorBorder).
 		Radius(presentation.RadiusCard).
-		Clip().
+		Clip()).
 		Children(body)
 }
 
 func (s *State) quickBlockAvailable(id string) bool {
+	if s.isProviderBlock(id) {
+		panelID, found := s.quickPanelID(id)
+		if !found {
+			return false
+		}
+		if s.panelService != nil && s.panelService.IsRemoteOnly(panelID) && !s.panelService.View(panelID).HasSnapshot {
+			return false
+		}
+		return true
+	}
 	switch id {
-	case "deepseek", "codex", "grok", "github_actions":
-		_, found := s.quickPanelID(id)
-		return found
 	case "anime":
 		if s.animeService == nil || !s.animeService.Enabled() || s.animeService.Username() == "" {
 			return false

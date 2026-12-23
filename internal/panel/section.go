@@ -1,10 +1,4 @@
-// 本文件是面板功能在 settings.json 中的一侧：用户关闭了哪些可选面板。
-//
-// 拥有该文件的存储对内容一无所知：它把整份设置对象交给每个功能，并收回每个功能
-// 声称拥有的键。本文件就是面板功能的那一半。
-//
-// 选择用 map 而非开关列表，因为它们以面板 id 为键，且文件未提及的面板是开启的：
-// 缺失的键不是选择，在某个面板存在之前写入的文件不能被读成有人关闭了它。
+// 本文件是面板功能在 settings.json 中的一侧：用户关闭了哪些可选面板，以及 CLI 面板的可选自定义路径。
 package panel
 
 import (
@@ -14,41 +8,34 @@ import (
 	"strings"
 )
 
-// keyPanels 是存储选择所用的设置键。
+// keyPanels 是存储开关选择所用的设置键。
 const keyPanels = "panels"
+
+// keyPanelCLIPaths 保存基于本机 CLI 的面板（如 Antigravity）可选自定义可执行文件路径，缺省表示自动扫描。
+const keyPanelCLIPaths = "panelCLIPaths"
 
 // sectionName 是错误信息中称呼本功能设置的名字。
 const sectionName = "panel"
 
-// StoreSettings 是本功能所需的那部分设置存储。
-//
-// 它在此声明而非取自 internal/settings，使本包不依赖存储实现：装配注入一个实现，
-// 测试注入自己的。
 type StoreSettings interface {
 	Load(ctx context.Context) error
 	Update(ctx context.Context, section string, change func() error) error
 }
 
-// Section 是本功能设置对存储所呈现的样子：一个名字、从文件中读出选择的方式，
-// 以及交回它们的方式。
 type Section struct {
-	choices map[string]bool
+	choices  map[string]bool
+	cliPaths map[string]string
 }
 
-// NewSection 返回一个空 section：所有面板开启，也就是从未关闭过任何面板的用户的状态。
 func NewSection() *Section { return &Section{} }
 
-// Name 是错误信息中称呼本 section 的名字。
 func (s *Section) Name() string { return sectionName }
 
-// On 报告面板是否开启。默认开启，因为面板由装配列出，用户的开关才拿掉一个。
 func (s *Section) On(panelID string) bool {
 	on, chosen := s.choices[strings.TrimSpace(panelID)]
 	return !chosen || on
 }
 
-// Choices 是用户所做的决定，按面板 id；返回副本，调用方永远无法写入本 section
-// 持有的 map。
 func (s *Section) Choices() map[string]bool {
 	if len(s.choices) == 0 {
 		return nil
@@ -60,7 +47,6 @@ func (s *Section) Choices() map[string]bool {
 	return copied
 }
 
-// Set 记录对某个面板的选择。
 func (s *Section) Set(panelID string, on bool) {
 	id := strings.TrimSpace(panelID)
 	if id == "" {
@@ -74,35 +60,90 @@ func (s *Section) Set(panelID string, on bool) {
 	s.choices = choices
 }
 
-// Decode 从 values（含所有功能的键）中读出面板选择。
-//
-// map 被整体采用而非合并进已有内容：文件是用户决定的记录，手动从文件里删掉一条
-// 选择意味着该面板重新开启，也就是默认值。
+// CLIPath 返回某个 provider 已保存的自定义 CLI 路径（空串表示自动扫描）。
+func (s *Section) CLIPath(providerID string) string {
+	return strings.TrimSpace(s.cliPaths[strings.TrimSpace(providerID)])
+}
+
+// CLIPaths 返回所有已配置的自定义 CLI 路径副本。
+func (s *Section) CLIPaths() map[string]string {
+	if len(s.cliPaths) == 0 {
+		return nil
+	}
+	copied := make(map[string]string, len(s.cliPaths))
+	for id, p := range s.cliPaths {
+		copied[id] = p
+	}
+	return copied
+}
+
+// SetCLIPath 记录或清除某个 provider 的自定义 CLI 路径。
+func (s *Section) SetCLIPath(providerID, path string) {
+	id := strings.TrimSpace(providerID)
+	if id == "" {
+		return
+	}
+	cleaned := strings.Trim(strings.TrimSpace(path), `"'`)
+	paths := s.CLIPaths()
+	if cleaned == "" {
+		if paths != nil {
+			delete(paths, id)
+		}
+		if len(paths) == 0 {
+			s.cliPaths = nil
+			return
+		}
+		s.cliPaths = paths
+		return
+	}
+	if paths == nil {
+		paths = make(map[string]string, 1)
+	}
+	paths[id] = cleaned
+	s.cliPaths = paths
+}
+
 func (s *Section) Decode(values map[string]json.RawMessage) error {
-	raw, present := values[keyPanels]
-	if !present {
-		return nil
+	if raw, present := values[keyPanels]; present {
+		var choices map[string]bool
+		if err := json.Unmarshal(raw, &choices); err != nil {
+			return fmt.Errorf("%s: %w", keyPanels, err)
+		}
+		if len(choices) == 0 {
+			s.choices = nil
+		} else {
+			s.choices = choices
+		}
 	}
-	var choices map[string]bool
-	if err := json.Unmarshal(raw, &choices); err != nil {
-		return fmt.Errorf("%s: %w", keyPanels, err)
+	if raw, present := values[keyPanelCLIPaths]; present {
+		var paths map[string]string
+		if err := json.Unmarshal(raw, &paths); err != nil {
+			return fmt.Errorf("%s: %w", keyPanelCLIPaths, err)
+		}
+		cleaned := make(map[string]string, len(paths))
+		for id, p := range paths {
+			id = strings.TrimSpace(id)
+			p = strings.Trim(strings.TrimSpace(p), `"'`)
+			if id != "" && p != "" {
+				cleaned[id] = p
+			}
+		}
+		if len(cleaned) == 0 {
+			s.cliPaths = nil
+		} else {
+			s.cliPaths = cleaned
+		}
 	}
-	if len(choices) == 0 {
-		s.choices = nil
-		return nil
-	}
-	s.choices = choices
 	return nil
 }
 
-// Encode 返回本功能拥有的键，供存储合并进文件。
-//
-// 没有选择的文件不写该键，而不是写一个空键：两者含义相同——所有面板开启——而
-// nil 正是从未有过选择的文件的样子。
 func (s *Section) Encode() (map[string]any, error) {
-	choices := s.Choices()
-	if choices == nil {
-		return map[string]any{}, nil
+	out := make(map[string]any)
+	if choices := s.Choices(); choices != nil {
+		out[keyPanels] = choices
 	}
-	return map[string]any{keyPanels: choices}, nil
+	if paths := s.CLIPaths(); paths != nil {
+		out[keyPanelCLIPaths] = paths
+	}
+	return out, nil
 }

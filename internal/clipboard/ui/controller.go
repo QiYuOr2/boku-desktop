@@ -35,3 +35,15 @@ func (s *State) copyEntry(entry domain.ClipboardEntry) {
 }
 
 func (s *State) clearCopied() { s.copiedEntry = ""; s.copiedAt = time.Time{} }
+
+func (s *State) copyFilePath(path string) {
+	if s.clipboard == nil || path == "" {
+		return
+	}
+	entry := domain.ClipboardEntry{Kind: domain.ClipKindText, Content: path, Display: path}
+	s.clipboard.CopyAsync(entry, func(err error) {
+		if err != nil {
+			slog.Warn("the clipboard file path could not be copied", "error", err)
+		}
+	})
+}

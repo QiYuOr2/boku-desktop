@@ -3,6 +3,8 @@ package playtime
 import (
 	"context"
 	"log/slog"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,11 +27,12 @@ type Recorder struct {
 	section *Section
 	sampler Sampler
 
-	mu      sync.Mutex
-	data    sync.Mutex
-	cancel  context.CancelFunc
-	done    chan struct{}
-	changed func()
+	mu               sync.Mutex
+	data             sync.Mutex
+	cancel           context.CancelFunc
+	done             chan struct{}
+	changed          func()
+	sessionCompleted func()
 }
 
 // Open 读取 dir 下的会话数据库。数据库不可读时不阻断应用：记录保持关闭，
@@ -85,6 +88,82 @@ func (r *Recorder) SetChanged(fn func()) {
 		return
 	}
 	r.changed = fn
+}
+
+// SetOnSessionCompleted 仅在有游戏会话正式结束时回调（不随 2s 轮询或 30s 心跳触发），
+// 供云同步异步上传已结束的会话记录。
+func (r *Recorder) SetOnSessionCompleted(fn func()) {
+	if r == nil {
+		return
+	}
+	r.sessionCompleted = fn
+}
+
+// MergeRemote 以纯合并（append-only）方式合入远端拉回的已完成游戏会话：
+//   - 忽略未结束、零时长或字段缺失的会话；
+//   - 按 ID 与 (AppID, StartedAt) 去重，绝不删除或覆盖已有本地会话；
+//   - 返回新增条数并落盘刷新界面。
+func (r *Recorder) MergeRemote(remote []Session) int {
+	if r == nil || r.tracker == nil || len(remote) == 0 {
+		return 0
+	}
+	r.data.Lock()
+	existing := r.tracker.Sessions()
+	byID := make(map[string]bool, len(existing))
+	type appStart struct {
+		appID string
+		start int64
+	}
+	byKey := make(map[appStart]bool, len(existing))
+	for _, s := range existing {
+		byID[strings.ToLower(s.ID)] = true
+		byKey[appStart{appID: s.AppID, start: s.StartedAt.UTC().Unix()}] = true
+	}
+
+	added := 0
+	for _, s := range remote {
+		if strings.TrimSpace(s.ID) == "" || strings.TrimSpace(s.AppID) == "" || strings.TrimSpace(s.Name) == "" {
+			continue
+		}
+		if s.StartedAt.IsZero() || s.EndedAt.IsZero() || !s.EndedAt.After(s.StartedAt) {
+			continue
+		}
+		idKey := strings.ToLower(s.ID)
+		k := appStart{appID: s.AppID, start: s.StartedAt.UTC().Unix()}
+		if byID[idKey] || byKey[k] {
+			continue
+		}
+		s.ID = idKey
+		s.StartedAt = s.StartedAt.UTC()
+		s.EndedAt = s.EndedAt.UTC()
+		if s.LastSeenAt.IsZero() {
+			s.LastSeenAt = s.EndedAt
+		}
+		existing = append(existing, s)
+		byID[idKey] = true
+		byKey[k] = true
+		added++
+	}
+	var merged []Session
+	if added > 0 {
+		sort.SliceStable(existing, func(i, j int) bool {
+			if !existing[i].StartedAt.Equal(existing[j].StartedAt) {
+				return existing[i].StartedAt.Before(existing[j].StartedAt)
+			}
+			return existing[i].ID < existing[j].ID
+		})
+		r.tracker.Restore(existing)
+		merged = append([]Session(nil), existing...)
+	}
+	r.data.Unlock()
+
+	if added > 0 {
+		if r.store != nil && r.store.writable {
+			r.save(merged)
+		}
+		r.notify()
+	}
+	return added
 }
 
 // Available 报告当前系统是否记录游戏时长。macOS 不记录，
@@ -179,7 +258,7 @@ func (r *Recorder) look() {
 		return
 	}
 	sample.Devices = deviceNames(gamepad.Snapshot())
-	sessions, changed, err := r.observe(sample)
+	sessions, changed, completed, err := r.observe(sample)
 	if err != nil {
 		slog.Warn("playtime sample was not recorded", "err", err)
 		return
@@ -187,19 +266,35 @@ func (r *Recorder) look() {
 	if changed {
 		r.save(sessions)
 	}
+	if completed && r.sessionCompleted != nil {
+		r.sessionCompleted()
+	}
 	if changed || sessionOpen(sessions) {
 		r.notify()
 	}
 }
 
-func (r *Recorder) observe(sample Sample) ([]Session, bool, error) {
+func (r *Recorder) observe(sample Sample) ([]Session, bool, bool, error) {
 	r.data.Lock()
 	defer r.data.Unlock()
+	beforeClosed := countClosedSessions(r.tracker.Sessions())
 	changed, err := r.tracker.Observe(sample)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
-	return append([]Session(nil), r.tracker.Sessions()...), changed, nil
+	after := append([]Session(nil), r.tracker.Sessions()...)
+	completed := countClosedSessions(after) > beforeClosed
+	return after, changed, completed, nil
+}
+
+func countClosedSessions(sessions []Session) int {
+	n := 0
+	for _, s := range sessions {
+		if !s.EndedAt.IsZero() && s.EndedAt.After(s.StartedAt) {
+			n++
+		}
+	}
+	return n
 }
 
 func (r *Recorder) touch(now time.Time) ([]Session, bool) {

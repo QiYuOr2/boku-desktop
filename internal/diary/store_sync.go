@@ -201,6 +201,9 @@ func (s *Store) ApplyPullPage(changes []Change, nextCursor string, syncedAt time
 	var applied []DiaryEntryPayload
 
 	for _, change := range changes {
+		if change.EntityType != EntityDiaryEntry {
+			continue
+		}
 		entityID := strings.ToLower(change.EntityID)
 		if blocked[entityID] {
 			continue

@@ -21,10 +21,15 @@ func (s *ViewModel) SettingsView(c *ui.Context, head *ui.Handle, design presenta
 
 				presentation.SettingsRow(c, func() {
 					s.design.SectionLabel(c, "Bangumi 用户名")
-					field := ui.TextInput(c, &s.animeUsername).Placeholder("用户名或 UID，如 sai").SingleLine()
-					field.OnSubmit(func() { s.saveAnime(on) })
-					presentation.InputFrame(c, field)
-					s.design.Notice(c, false, "只读公开列表，不保存密码。")
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(presentation.FieldGap).Children(func() {
+						field := ui.TextInput(c, &s.animeUsername).Placeholder("用户名或 UID，如 sai").SingleLine()
+						field.OnSubmit(func() { s.saveAnime(on) })
+						presentation.InputFrame(c, field).Grow(1)
+						if button := s.design.SecondaryButton(c, "保存").Shrink(0); button.Clicked() {
+							s.saveAnime(on)
+						}
+					})
+					s.design.Notice(c, false, "每天自动刷新一次，随时可在卡片顶栏手动刷新。")
 				})
 
 				presentation.SettingsDivider(c)
@@ -42,19 +47,6 @@ func (s *ViewModel) SettingsView(c *ui.Context, head *ui.Handle, design presenta
 						presentation.InputFrame(c, tokenField).Grow(1).Font("monospace")
 						if button := s.design.SecondaryButton(c, "保存"); button.Clicked() {
 							s.saveAnimeToken()
-						}
-					})
-				})
-
-				presentation.SettingsDivider(c)
-
-				presentation.SettingsControlRow(c, "刷新间隔（分钟）", "", func() {
-					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(presentation.FieldGap).Children(func() {
-						refreshField := ui.TextInput(c, &s.animeRefreshInput).SingleLine()
-						refreshField.OnSubmit(func() { s.saveAnime(on) })
-						presentation.InputFrame(c, refreshField).Width(float32(88)).Font("monospace")
-						if button := s.design.SecondaryButton(c, "保存").Shrink(0); button.Clicked() {
-							s.saveAnime(on)
 						}
 					})
 				})

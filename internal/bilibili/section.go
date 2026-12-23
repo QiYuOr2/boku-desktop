@@ -5,7 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strings"
+
+	"boku/pkg/bilibiliclient"
 )
 
 const (
@@ -83,17 +84,5 @@ func (s *Section) Encode() (map[string]any, error) {
 
 // ParseUID 接受 UID 本身，也接受从 B 站复制的个人主页 URL。
 func ParseUID(raw string) (int64, error) {
-	v := strings.TrimSpace(raw)
-	for _, prefix := range []string{"https://", "http://"} {
-		v = strings.TrimPrefix(v, prefix)
-	}
-	if strings.HasPrefix(v, "space.bilibili.com/") {
-		v = strings.TrimPrefix(v, "space.bilibili.com/")
-	}
-	v = strings.TrimSuffix(strings.SplitN(strings.SplitN(v, "?", 2)[0], "#", 2)[0], "/")
-	var id int64
-	if _, err := fmt.Sscan(v, &id); err != nil || id <= 0 || fmt.Sprint(id) != v {
-		return 0, fmt.Errorf("invalid Bilibili UID")
-	}
-	return id, nil
+	return bilibiliclient.ParseUID(raw)
 }

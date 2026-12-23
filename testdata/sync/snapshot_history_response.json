@@ -1,0 +1,33 @@
+{
+  "panelId": "0198a1b2-0000-7000-8000-000000000005",
+  "snapshots": [
+    {
+      "panelId": "0198a1b2-0000-7000-8000-000000000005",
+      "providerId": "antigravity",
+      "observedAt": "2026-11-20T14:05:00Z",
+      "status": "ok",
+      "observations": [
+        {
+          "metricKey": "remainingPercent",
+          "kind": "number",
+          "number": 50,
+          "observedAt": "2026-11-20T14:05:00Z"
+        }
+      ]
+    },
+    {
+      "panelId": "0198a1b2-0000-7000-8000-000000000005",
+      "providerId": "antigravity",
+      "observedAt": "2026-11-20T13:05:00Z",
+      "status": "ok",
+      "observations": [
+        {
+          "metricKey": "remainingPercent",
+          "kind": "number",
+          "number": 65,
+          "observedAt": "2026-11-20T13:05:00Z"
+        }
+      ]
+    }
+  ]
+}

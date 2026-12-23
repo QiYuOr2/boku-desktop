@@ -27,7 +27,7 @@ func WindowFrame(c *ui.Context) ui.Element {
 // 版本号在其内，占据页脚操作所留的空间。
 func Footer(c *ui.Context, version string) {
 	Hairline(c)
-	ui.Row(c).FillWidth().Shrink(0).Font("monospace").
+	ui.Row(c).FillWidth().Shrink(0).Font(MonoFontFamily).
 		Background(ColorSidebar).
 		Padding(float32(12), float32(16)).
 		AlignItems(ui.Center).
@@ -71,22 +71,18 @@ func SectionHeadSmall(c *ui.Context, head *ui.Handle, mark *ui.SVG, Ink ui.Color
 	SectionHeadSized(c, head, mark, Ink, title, subtitle, HeadSmall)
 }
 
-// SectionHeadSized 绘制设置分区安静分组标签行（对齐视觉稿 .s-label：12px 中等字重次要墨色 + 可选 13px 轻量图标）。
+// SectionHeadSized 绘制设置分区的清晰标题（19px SemiBold，干净直接，无冗余装饰）。
 func SectionHeadSized(c *ui.Context, head *ui.Handle, mark *ui.SVG, Ink ui.Color, title, subtitle string, size HeadSize) {
+	_ = mark
+	_ = Ink
 	_ = subtitle
 	_ = size
-	row := ui.Row(c).FillWidth().Padding(0, float32(4)).AlignItems(ui.Center).Gap(float32(6))
+	row := ui.Row(c).FillWidth().Padding(0, 0, float32(6), 0).AlignItems(ui.Center).Gap(float32(8))
 	if head != nil {
 		row.Bind(head)
 	}
 	row.Children(func() {
-		if mark != nil {
-			ui.Icon(c, mark).
-				Size(float32(13), float32(13)).
-				Shrink(0).
-				TextColor(Ink)
-		}
-		ui.Text(c, title).FontSize(SizeSmall).FontWeight(500).TextColor(ColorTextMuted).SingleLine()
+		ui.Text(c, title).FontSize(float32(19)).FontWeight(600).LetterSpacing(-0.3).TextColor(ColorText).SingleLine()
 	})
 }
 
@@ -98,7 +94,7 @@ func SectionLabel(c *ui.Context, label string) {
 // InputFrame 给文本输入框以字段的外观：字段自身底面、一条细线、每个控件共用的
 // 高度，以及设计赋予“被读取而非在此书写”的值所用的等宽字体。
 func InputFrame(c *ui.Context, input ui.Element) ui.Element {
-	return input.
+	return RecessedTrack(input.
 		FillWidth().
 		Height(HeightControl).
 		Padding(0, float32(12)).
@@ -107,7 +103,7 @@ func InputFrame(c *ui.Context, input ui.Element) ui.Element {
 		Border(1, ColorBorder).
 		FontSize(SizeBody).
 		FixedLineHeight(InputLineHeight(SizeBody)).
-		TextColor(ColorInputValue)
+		TextColor(ColorInputValue))
 }
 
 // InputLineHeight 是 fontSize 下单行输入框的行盒。MyGo 居中空字符串，那一行是

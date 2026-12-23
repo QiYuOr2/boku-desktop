@@ -5,6 +5,13 @@ import (
 	"testing"
 )
 
+func TestDashboardSizeLabelUsesRowByCol(t *testing.T) {
+	sz := DashboardSize{ColSpan: 6, RowSpan: 2}
+	if got := sz.Label(); got != "2×6" {
+		t.Fatalf("Label() = %q, want 2×6 (row×col)", got)
+	}
+}
+
 func TestDashboardLayoutResolveCompactsPartialAvailableModules(t *testing.T) {
 	layout := NewDashboardLayout()
 	available := []string{
@@ -25,10 +32,10 @@ func TestDashboardLayoutResolveCompactsPartialAvailableModules(t *testing.T) {
 	if byID[DashboardBlockDeepSeek].Row != 0 || byID[DashboardBlockCodex].Row != 0 || byID[DashboardBlockGrok].Row != 0 {
 		t.Fatalf("expected DeepSeek/Codex/Grok on row 0, got %+v", resolved)
 	}
-	if byID[DashboardBlockClipboard].Row != 2 || byID[DashboardBlockClipboard].ColSpan != 3 || byID[DashboardBlockClipboard].RowSpan != 3 {
+	if byID[DashboardBlockClipboard].Row != 2 || byID[DashboardBlockClipboard].ColSpan != 6 || byID[DashboardBlockClipboard].RowSpan != 3 {
 		t.Fatalf("unexpected clipboard placement: %+v", byID[DashboardBlockClipboard])
 	}
-	if byID[DashboardBlockAnime].Row != 2 || byID[DashboardBlockAnime].Col != 3 || byID[DashboardBlockAnime].RowSpan != 3 {
+	if byID[DashboardBlockAnime].Row != 2 || byID[DashboardBlockAnime].Col != 6 || byID[DashboardBlockAnime].RowSpan != 3 {
 		t.Fatalf("unexpected anime placement: %+v", byID[DashboardBlockAnime])
 	}
 	if got := DashboardTotalRows(resolved); got != 5 {
@@ -46,8 +53,8 @@ func TestDashboardLayoutPlaceResolvesCollisionsAndClampsColumns(t *testing.T) {
 		DashboardBlockAnime,
 	}
 
-	// 把剪贴板（3×4）拖到最右侧第 5 列（应自动钳到第 3 列）第 0 行，推挤原卡片。
-	layout.Place(DashboardBlockClipboard, 5, 0, available)
+	// 把剪贴板（3×6）拖到最右侧第 10 列（应自动钳到第 6 列）第 0 行，推挤原卡片。
+	layout.Place(DashboardBlockClipboard, 10, 0, available)
 	resolved := layout.Resolve(available)
 	for i := 0; i < len(resolved); i++ {
 		if resolved[i].Col+resolved[i].ColSpan > DashboardGridCols {
@@ -60,54 +67,57 @@ func TestDashboardLayoutPlaceResolvesCollisionsAndClampsColumns(t *testing.T) {
 		}
 	}
 	clip, _ := layout.Item(DashboardBlockClipboard)
-	if clip.Col != 3 || clip.Row != 0 {
-		t.Fatalf("clipboard = (%d,%d), want (3,0)", clip.Col, clip.Row)
+	if clip.Col != 6 || clip.Row != 0 {
+		t.Fatalf("clipboard = (%d,%d), want (6,0)", clip.Col, clip.Row)
 	}
 }
 
-func TestDashboardLayoutResizeValidatesMultiplesAndClampsBounds(t *testing.T) {
+func TestDashboardLayoutResizeValidatesMultiplesAndTwoRowCards(t *testing.T) {
 	layout := NewDashboardLayout()
 	available := []string{
 		DashboardBlockDeepSeek,
 		DashboardBlockCodex,
 		DashboardBlockClipboard,
 		DashboardBlockAnime,
+		DashboardBlockBilibili,
 	}
 
-	// 将右侧的 anime 从 3×3 调高为 3×6，保留在合法 3 列上限内。
-	layout.Resize(DashboardBlockAnime, 3, 6, available)
+	// 剪贴板、动画、B站 UP 卡片均支持 2 行高度（如 2×6 / 2×4）。
+	for _, id := range []string{DashboardBlockClipboard, DashboardBlockAnime, DashboardBlockBilibili} {
+		layout.Resize(id, 6, 2, available)
+		got, _ := layout.Item(id)
+		if got.ColSpan != 6 || got.RowSpan != 2 {
+			t.Fatalf("%s resize to 2×6 = %+v, want colSpan=6 rowSpan=2", id, got)
+		}
+	}
+
+	// 将右侧的 anime 调高为 6×6，保留在合法 6 列上限内。
+	layout.Resize(DashboardBlockAnime, 6, 6, available)
 	anime, _ := layout.Item(DashboardBlockAnime)
-	if anime.Col != 3 || anime.ColSpan != 3 || anime.RowSpan != 6 {
-		t.Fatalf("anime after resize = %+v, want col=3 3×6", anime)
+	if anime.ColSpan != 6 || anime.RowSpan != 6 {
+		t.Fatalf("anime after resize = %+v, want 6×6", anime)
 	}
 
-	// anime / clipboard / bilibili 宽度上限为 3 列，超宽尺寸（4×3 / 6×3）回退到默认 3×3。
-	layout.Resize(DashboardBlockAnime, 6, 3, available)
-	if got, _ := layout.Item(DashboardBlockAnime); got.ColSpan != 3 || got.RowSpan != 3 {
-		t.Fatalf("anime 6×3 should clamp to default 3×3, got %+v", got)
-	}
-	layout.Resize(DashboardBlockClipboard, 4, 3, available)
-	if got, _ := layout.Item(DashboardBlockClipboard); got.ColSpan != 3 || got.RowSpan != 3 {
-		t.Fatalf("clipboard 4×3 should clamp to default 3×3, got %+v", got)
-	}
-	layout.Resize(DashboardBlockBilibili, 6, 3, available)
-	if got, _ := layout.Item(DashboardBlockBilibili); got.ColSpan != 3 || got.RowSpan != 3 {
-		t.Fatalf("bilibili 6×3 should clamp to default 3×3, got %+v", got)
+	// 自由拖拽宽高：支持任意在 [Min, Max] 范围内的列数与行数（不再受限于固定预设）。
+	layout.Resize(DashboardBlockAnime, 7, 4, available)
+	if got, _ := layout.Item(DashboardBlockAnime); got.ColSpan != 7 || got.RowSpan != 4 {
+		t.Fatalf("anime free resize to 4×7 = %+v, want colSpan=7 rowSpan=4", got)
 	}
 
-	// 右侧的 codex 从 col=2 扩宽到 4×2 时仍应保持在 6 列边界内；放到 col=4 后扩宽到 4×2 必须左移到 col=2。
-	layout.Place(DashboardBlockCodex, 4, 0, available)
-	layout.Resize(DashboardBlockCodex, 4, 2, available)
+	// 右侧的 codex 放到 col=8 后扩宽到 2×8 必须左移到 col=4。
+	layout.Place(DashboardBlockCodex, 8, 0, available)
+	layout.Resize(DashboardBlockCodex, 8, 2, available)
 	codex, _ := layout.Item(DashboardBlockCodex)
-	if codex.Col != 2 || codex.ColSpan != 4 || codex.RowSpan != 2 {
-		t.Fatalf("codex after resize = %+v, want col=2 4×2", codex)
+	if codex.Col != 4 || codex.ColSpan != 8 || codex.RowSpan != 2 {
+		t.Fatalf("codex after resize = %+v, want col=4 2×8", codex)
 	}
 
-	// 非法倍数尺寸（如 5×5）自动回退到模块默认尺寸 2×2。
-	layout.Resize(DashboardBlockDeepSeek, 5, 5, available)
+	// 超出上下限的尺寸应安全钳制到边界，而不是报错或越界。
+	layout.Resize(DashboardBlockDeepSeek, 1, 99, available)
 	ds, _ := layout.Item(DashboardBlockDeepSeek)
-	if ds.ColSpan != 2 || ds.RowSpan != 2 {
-		t.Fatalf("deepseek invalid resize = %d×%d, want default 2×2", ds.ColSpan, ds.RowSpan)
+	dsBounds := DashboardBounds(DashboardBlockDeepSeek)
+	if ds.ColSpan != dsBounds.MinColSpan || ds.RowSpan != dsBounds.MaxRowSpan {
+		t.Fatalf("deepseek out-of-range resize = %d×%d, want %d×%d", ds.RowSpan, ds.ColSpan, dsBounds.MaxRowSpan, dsBounds.MinColSpan)
 	}
 
 	resolved := layout.Resolve(available)
@@ -123,7 +133,7 @@ func TestDashboardLayoutResizeValidatesMultiplesAndClampsBounds(t *testing.T) {
 func TestDashboardLayoutEncodeDecodeRoundTripAndInvalidInput(t *testing.T) {
 	layout := NewDashboardLayout()
 	available := []string{DashboardBlockDeepSeek, DashboardBlockClipboard, DashboardBlockAnime}
-	layout.Resize(DashboardBlockDeepSeek, 3, 2, available)
+	layout.Resize(DashboardBlockDeepSeek, 6, 2, available)
 	layout.SetVisible(DashboardBlockAnime, false, available)
 
 	encoded, err := layout.Encode()
@@ -140,8 +150,8 @@ func TestDashboardLayoutEncodeDecodeRoundTripAndInvalidInput(t *testing.T) {
 		t.Fatalf("Decode: %v", err)
 	}
 	ds, _ := reloaded.Item(DashboardBlockDeepSeek)
-	if ds.ColSpan != 3 || ds.RowSpan != 2 {
-		t.Fatalf("reloaded deepseek = %+v, want 3×2", ds)
+	if ds.ColSpan != 6 || ds.RowSpan != 2 {
+		t.Fatalf("reloaded deepseek = %+v, want 2×6", ds)
 	}
 	if reloaded.Visible(DashboardBlockAnime) {
 		t.Fatalf("reloaded anime should be hidden")
@@ -151,23 +161,24 @@ func TestDashboardLayoutEncodeDecodeRoundTripAndInvalidInput(t *testing.T) {
 		t.Fatalf("hidden = %v, want [anime]", hidden)
 	}
 
-	// 畸形 JSON 返回错误；旧列数文件回退到 6 列默认排布；同列数越界数据安全钳制。
+	// 畸形 JSON 返回错误；旧 6 列文件回退到 12 列默认排布；同列数越界数据安全钳制。
 	bad := NewDashboardLayout()
 	if err := bad.Decode(map[string]json.RawMessage{dashboardLayoutKey: json.RawMessage(`"not-an-object"`)}); err == nil {
 		t.Fatal("expected error for malformed dashboardLayout")
 	}
-	if err := bad.Decode(map[string]json.RawMessage{dashboardLayoutKey: json.RawMessage(`{"cols":4,"items":[{"id":"deepseek","col":0,"row":0,"colSpan":1,"rowSpan":1}]}`)}); err != nil {
+	if err := bad.Decode(map[string]json.RawMessage{dashboardLayoutKey: json.RawMessage(`{"version":2,"cols":6,"items":[{"id":"deepseek","col":0,"row":0,"colSpan":2,"rowSpan":2}]}`)}); err != nil {
 		t.Fatalf("unexpected error on legacy cols: %v", err)
 	}
 	dsLegacy, _ := bad.Item(DashboardBlockDeepSeek)
-	if dsLegacy.ColSpan != 2 || dsLegacy.RowSpan != 2 {
-		t.Fatalf("legacy cols should reset to default 2×2, got %+v", dsLegacy)
+	if dsLegacy.ColSpan != 4 || dsLegacy.RowSpan != 2 {
+		t.Fatalf("legacy cols should reset to default 2×4, got %+v", dsLegacy)
 	}
-	if err := bad.Decode(map[string]json.RawMessage{dashboardLayoutKey: json.RawMessage(`{"version":2,"cols":6,"items":[{"id":"unknown","col":0,"row":0,"colSpan":2,"rowSpan":2},{"id":"codex","col":9,"row":-2,"colSpan":9,"rowSpan":9}]}`)}); err != nil {
+	if err := bad.Decode(map[string]json.RawMessage{dashboardLayoutKey: json.RawMessage(`{"version":3,"cols":12,"items":[{"id":"unknown","col":0,"row":0,"colSpan":4,"rowSpan":2},{"id":"codex","col":19,"row":-2,"colSpan":19,"rowSpan":19}]}`)}); err != nil {
 		t.Fatalf("unexpected error normalizing stored items: %v", err)
 	}
 	codex, _ := bad.Item(DashboardBlockCodex)
-	if codex.Col != 4 || codex.Row != 0 || codex.ColSpan != 2 || codex.RowSpan != 2 {
-		t.Fatalf("normalized codex = %+v, want col=4 row=0 2×2", codex)
+	codexBounds := DashboardBounds(DashboardBlockCodex)
+	if codex.Col != 0 || codex.Row != 0 || codex.ColSpan != codexBounds.MaxColSpan || codex.RowSpan != codexBounds.MaxRowSpan {
+		t.Fatalf("normalized codex = %+v, want col=0 row=0 %d×%d", codex, codexBounds.MaxRowSpan, codexBounds.MaxColSpan)
 	}
 }

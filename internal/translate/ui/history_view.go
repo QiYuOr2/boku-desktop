@@ -214,78 +214,287 @@ func (s *State) copyHistoryText(key, value string, isQR bool) {
 }
 
 // TranslationHistoryView 是嵌入主窗口「工具」页的翻译历史视图：
-// 沿用翻译浮窗的上下原文/译文对照结构，在宽画布下以 2–3 列瀑布流卡片自然排布。
+// 与剪贴板历史保持一致的桌面 Master-Detail 左右分栏（左 336px 搜索与列表 + 右侧原文/译文对照预览与操作面板）。
 func (s *State) TranslationHistoryView(c *ui.Context) {
 	if !s.historyLoaded {
 		s.ReloadTranslationHistory()
 	}
 	entries := s.visibleTranslationHistory()
-	if s.historyErr == nil && len(s.historyEntries) == 0 {
+	if s.historyErr != nil {
+		presentation.PageShell(c, 720, func() {
+			presentation.SurfaceCard(c, func() {
+				message := "无法读取翻译历史。"
+				if errors.Is(s.historyErr, translate.ErrHistoryUnreadable) {
+					message = "无法读取翻译历史，原文件未被覆盖。"
+				}
+				presentation.Notice(c, presentation.NoteWarning, message)
+			})
+		})
+		return
+	}
+	if len(s.historyEntries) == 0 {
 		historyEmptyCanvas(c, s.translationMark,
 			"还没有翻译历史",
 			"划词或截图翻译后，原文与译文会自动保存在这里",
 			false, nil)
 		return
 	}
-	ui.Scroll(c).Fill().Background(presentation.ColorCanvas).Children(func() {
-		ui.Row(c).
-			FillWidth().
-			Justify(ui.Center).
-			Padding(float32(16), presentation.PageEdge, float32(32), presentation.PageEdge).
+
+	var selected *translate.HistoryEntry
+	for i := range entries {
+		if entries[i].ID == s.historySelectedID {
+			selected = &entries[i]
+			break
+		}
+	}
+	if selected == nil && len(entries) > 0 {
+		selected = &entries[0]
+		s.historySelectedID = selected.ID
+	}
+
+	ui.Row(c).Fill().Background(presentation.ColorCanvas).Children(func() {
+		// 左侧 336px：顶部紧凑搜索与清空 + 可滚动记录列表。
+		ui.Column(c).
+			Width(float32(336)).
+			FillHeight().
+			Shrink(0).
+			Background(presentation.ColorSidebar).
+			BorderWidth(0, 1, 0, 0).
+			BorderColor(presentation.ColorBorder).
 			Children(func() {
-				c.Key("tr-history-shell")
-				shell := ui.Column(c).FillWidth().MaxWidth(historyMaxWidth).Gap(float32(14))
-				if bounds := shell.Bounds(); bounds.W > 200 {
-					s.historyWidth = bounds.W
-				}
-				shell.Children(func() {
-					if s.historyErr != nil {
-						message := "无法读取翻译历史。"
-						if errors.Is(s.historyErr, translate.ErrHistoryUnreadable) {
-							message = "无法读取翻译历史，原文件未被覆盖。"
-						}
-						presentation.Notice(c, presentation.NoteWarning, message)
-						return
-					}
-
-					historyToolbar(c, &s.historyQuery, "搜索原文、译文或引擎",
-						len(entries), len(s.historyEntries),
-						s.historyConfirmClr, s.clearTranslationHistory, s.Refresh)
-
-					if len(entries) == 0 {
-						historyEmptyInline(c,
-							"没有匹配的翻译记录",
-							"换个关键词试试，或清空当前搜索",
-							func() {
-								s.historyQuery = ""
-								s.Refresh()
-							})
-						return
-					}
-
-					width := s.historyWidth
-					if width <= 200 {
-						width = historyDefaultWidth
-					}
-					cols := translationMasonryColumns(width)
-					colWidth := (width - float32(cols-1)*historyMasonryGap) / float32(cols)
-					buckets := distributeTranslationMasonry(entries, cols, func(entry translate.HistoryEntry) float32 {
-						return estimateTranslationCardHeight(entry, colWidth)
-					})
-
-					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(historyMasonryGap).Children(func() {
-						for colIdx, colEntries := range buckets {
-							c.Key(fmt.Sprintf("tr-masonry-col-%d", colIdx))
-							ui.Column(c).Grow(1).MinWidth(0).Gap(historyMasonryGap).Children(func() {
-								for _, entry := range colEntries {
-									s.translationHistoryCard(c, entry)
+				ui.Column(c).FillWidth().Shrink(0).Padding(float32(10), float32(10), float32(8), float32(10)).Gap(float32(8)).Children(func() {
+					ui.Row(c).
+						FillWidth().
+						Height(float32(34)).
+						Background(presentation.ColorSurface).
+						Border(1, presentation.ColorBorder).
+						Radius(presentation.RadiusField).
+						Padding(0, float32(10)).
+						AlignItems(ui.Center).
+						Gap(float32(6)).
+						Children(func() {
+							ui.TextInput(c, &s.historyQuery).
+								Placeholder("搜索原文、译文或引擎").
+								SingleLine().
+								Grow(1).
+								MinWidth(0).
+								Height(float32(30)).
+								Padding(0).
+								Background(ui.Transparent).
+								Border(0, ui.Transparent).
+								FocusRing(false).
+								FontSize(float32(12.5)).
+								FixedLineHeight(presentation.InputLineHeight(12.5)).
+								TextColor(presentation.ColorInputValue)
+							if strings.TrimSpace(s.historyQuery) != "" {
+								if presentation.TextAction(c, "清除", presentation.ColorTextMuted).Clicked() {
+									s.historyQuery = ""
+									s.Refresh()
 								}
-							})
+							}
+						})
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, float32(2)).Children(func() {
+						countText := fmt.Sprintf("TOTAL %d", len(s.historyEntries))
+						if strings.TrimSpace(s.historyQuery) != "" {
+							countText = fmt.Sprintf("MATCH %d / %d", len(entries), len(s.historyEntries))
+						}
+						ui.Text(c, countText).
+							FontSize(float32(10.5)).
+							Font(presentation.MonoFontFamily).
+							TextColor(presentation.ColorTextFaint).
+							SingleLine()
+						ui.Spacer(c)
+						clrLabel := "清空"
+						clrColor := presentation.ColorTextMuted
+						if s.historyConfirmClr {
+							clrLabel = "确认清空"
+							clrColor = presentation.ColorDanger
+						}
+						if presentation.TextAction(c, clrLabel, clrColor).Clicked() {
+							s.clearTranslationHistory()
+						}
+					})
+				})
+				presentation.RowDivider(c)
+				if len(entries) == 0 {
+					ui.Column(c).FillWidth().Padding(float32(28), float32(16)).AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+						ui.Text(c, "没有匹配的记录").FontSize(float32(13)).TextColor(presentation.ColorTextMuted)
+						if presentation.TextAction(c, "清空搜索", presentation.ColorBrand).Clicked() {
+							s.historyQuery = ""
+							s.Refresh()
+						}
+					})
+					return
+				}
+				ui.Scroll(c).FillWidth().Grow(1).Children(func() {
+					ui.Column(c).FillWidth().Padding(float32(10)).Gap(float32(6)).Children(func() {
+						for _, entry := range entries {
+							isSelected := selected != nil && entry.ID == selected.ID
+							s.translationMasterRow(c, entry, isSelected)
 						}
 					})
 				})
 			})
+
+		// 右侧完整原文/译文对照预览区。
+		ui.Column(c).
+			FillHeight().
+			Grow(1).
+			MinWidth(0).
+			Background(presentation.ColorCanvas).
+			Padding(float32(18), float32(22)).
+			Children(func() {
+				if selected == nil {
+					presentation.EmptyState(c, "选择一条翻译记录查看详情", "", nil)
+					return
+				}
+				s.translationDetailPane(c, *selected)
+			})
 	})
+}
+
+func (s *State) translationMasterRow(c *ui.Context, entry translate.HistoryEntry, selected bool) {
+	c.Key("tr-master-" + entry.ID)
+	btn := ui.ButtonBase(c).
+		Label(entry.TranslatedText).
+		FillWidth().
+		Padding(float32(10), float32(12)).
+		Radius(presentation.RadiusPanel).
+		Transition(presentation.HoverTransition).
+		Cursor(ui.CursorPointer)
+	switch {
+	case selected:
+		btn = presentation.ControlElevation(btn.Background(presentation.ColorSurface).Border(1, presentation.ColorBorder))
+	case btn.Pressed():
+		btn = btn.Background(presentation.ColorActive)
+	case btn.Hovered() || btn.Focused():
+		btn = btn.Background(presentation.ColorHover)
+	default:
+		btn = btn.Background(ui.Transparent)
+	}
+	btn.Children(func() {
+		ui.Column(c).FillWidth().Gap(float32(5)).Children(func() {
+			ui.Text(c, strings.TrimSpace(entry.TranslatedText)).
+				FillWidth().
+				FontSize(float32(13)).
+				FontWeight(500).
+				LineHeight(1.45).
+				MaxLines(2).
+				TextColor(presentation.ColorText)
+			ui.Text(c, strings.TrimSpace(entry.SourceText)).
+				FillWidth().
+				FontSize(float32(11.5)).
+				SingleLine().
+				TextColor(presentation.ColorTextMuted)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+				ui.Text(c, translationCardFooterMeta(entry)).
+					FontSize(float32(10.5)).
+					TextColor(presentation.ColorTextFaint).
+					SingleLine().
+					Grow(1).
+					MinWidth(0)
+				ui.Text(c, formatHistoryTime(entry.CreatedAt)).
+					FontSize(float32(10.5)).
+					Font(presentation.MonoFontFamily).
+					TextColor(presentation.ColorTextFaint).
+					SingleLine().
+					Shrink(0)
+			})
+		})
+	})
+	if btn.Clicked() {
+		s.historySelectedID = entry.ID
+		s.historyConfirmDel = ""
+		s.Refresh()
+	}
+}
+
+func (s *State) translationDetailPane(c *ui.Context, entry translate.HistoryEntry) {
+	srcKey := entry.ID + ":src"
+	dstKey := entry.ID + ":dst"
+	copiedSrc := s.historyCopiedKey == srcKey && time.Since(s.historyCopiedAt) < 2*copiedMarkDuration
+	copiedDst := s.historyCopiedKey == dstKey && time.Since(s.historyCopiedAt) < 2*copiedMarkDuration
+	confirmDel := s.historyConfirmDel == entry.ID
+
+	presentation.CardSurface(ui.Column(c).
+		Fill().
+		Background(presentation.ColorSurface).
+		Border(1, presentation.ColorBorder).
+		Radius(presentation.RadiusPanel).
+		Clip()).
+		Children(func() {
+			ui.Row(c).
+				FillWidth().
+				Shrink(0).
+				Padding(float32(12), float32(16)).
+				AlignItems(ui.Center).
+				Gap(float32(8)).
+				Children(func() {
+					presentation.IndexTag(c, translationCardFooterMeta(entry))
+					ui.Text(c, formatHistoryTime(entry.CreatedAt)).
+						FontSize(float32(11.5)).
+						Font(presentation.MonoFontFamily).
+						TextColor(presentation.ColorTextFaint).
+						SingleLine()
+					ui.Spacer(c)
+					srcLabel := "复制原文"
+					if copiedSrc {
+						srcLabel = "已复制原文"
+					}
+					if presentation.CardButton(c, srcLabel, presentation.ButtonSecondary).Clicked() {
+						s.copyHistoryText(srcKey, entry.SourceText, false)
+					}
+					dstLabel := "复制译文"
+					if copiedDst {
+						dstLabel = "已复制译文"
+					}
+					if presentation.CardButton(c, dstLabel, presentation.ButtonPrimary).Clicked() {
+						s.copyHistoryText(dstKey, entry.TranslatedText, false)
+					}
+					delLabel := "删除"
+					delColor := presentation.ColorTextMuted
+					if confirmDel {
+						delLabel = "确认删除"
+						delColor = presentation.ColorDanger
+					}
+					if presentation.TextAction(c, delLabel, delColor).Clicked() {
+						s.deleteTranslationHistory(entry.ID)
+					}
+				})
+			presentation.RowDivider(c)
+			ui.Scroll(c).FillWidth().Grow(1).Children(func() {
+				ui.Column(c).FillWidth().Padding(float32(20), float32(22)).Gap(float32(18)).Children(func() {
+					ui.Column(c).FillWidth().Gap(float32(6)).Children(func() {
+						ui.Text(c, "原文").
+							FontSize(float32(11)).
+							FontWeight(600).
+							TextColor(presentation.ColorTextFaint).
+							SingleLine()
+						ui.Text(c, entry.SourceText).
+							FillWidth().
+							FontSize(float32(13.5)).
+							LineHeight(1.65).
+							TextColor(presentation.ColorTextMuted).
+							Wrap()
+					})
+					presentation.RowDivider(c)
+					ui.Column(c).FillWidth().Gap(float32(6)).Children(func() {
+						ui.Text(c, "译文").
+							FontSize(float32(11)).
+							FontWeight(600).
+							TextColor(presentation.ColorTextFaint).
+							SingleLine()
+						ui.Text(c, entry.TranslatedText).
+							FillWidth().
+							FontSize(float32(15)).
+							FontWeight(500).
+							LineHeight(1.7).
+							TextColor(presentation.ColorText).
+							Wrap()
+					})
+				})
+			})
+		})
 }
 
 func (s *State) translationHistoryCard(c *ui.Context, entry translate.HistoryEntry) {
@@ -703,7 +912,7 @@ func (s *State) qrHistoryCard(c *ui.Context, entry translate.QREntry) {
 	case hot:
 		border = presentation.ColorTextMuted.Alpha(0.45)
 	}
-	card = card.Background(bg).Border(1, border)
+	card = presentation.CardSurface(card.Background(bg).Border(1, border))
 
 	card.Children(func() {
 		// 主内容区：点击直接复制原始内容，视觉层级克制清晰。

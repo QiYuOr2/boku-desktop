@@ -146,12 +146,12 @@ func (s *State) providerOption(c *ui.Context, card presentation.Connection, sett
 				TextColor(chooseTextColor(card.Configured)).
 				SingleLine()
 			if card.SupportsImage {
-				presentation.KindBadge(c, presentation.ColorSkyTile, presentation.ColorSkyInk, "支持图片翻译")
+				presentation.KindBadge(c, presentation.ColorMuted, presentation.ColorTextMuted, "支持图片翻译")
 			}
 			ui.Spacer(c)
 			switch {
 			case isFreeTranslator(card.ID):
-				presentation.KindBadge(c, presentation.ColorSkyTile, presentation.ColorSkyInk, "免费")
+				presentation.IndexTag(c, "FREE")
 			case card.Configured:
 				presentation.StatusNote(c, "已配置")
 			default:

@@ -17,7 +17,7 @@ import (
 // 进度条填充的是「已用」而非「剩余」：面板指标是剩余份额（见 provider 合约 §7），
 // 随窗口消耗而增长的进度条更符合直觉。失败、空结果和未知窗口都不画填充，
 // 这样「已用 0%」是一个答案，而不是缺失的答案。
-func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool) {
+func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool, cardHeight float32) {
 	switch {
 	case view.NeedsCredentials():
 		if s.panelService.HasDeviceLogin(view.Panel.ProviderID) {
@@ -31,8 +31,13 @@ func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool) {
 			})
 			return
 		}
-		ui.Column(c).FillWidth().Gap(float32(10)).Children(func() {
-			presentation.Notice(c, presentation.NotePlain, "还没有登录：这个额度来自本机已经登录好的命令行工具。")
+		ui.Column(c).FillWidth().Gap(float32(6)).Children(func() {
+			notice := s.loginNoticeFor(view.Panel.ProviderID)
+			if notice != "" {
+				presentation.Notice(c, presentation.NoteDanger, notice)
+			} else {
+				presentation.Notice(c, presentation.NotePlain, "未检测到本机登录状态，请先完成登录。")
+			}
 			s.loginAction(c, view)
 		})
 	case view.Err != nil && !view.HasSnapshot:
@@ -53,43 +58,72 @@ func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool) {
 		}
 		mark := s.providerMark(view.Panel.ProviderID)
 		windows := readWindows(view)
+		activeCount := countActiveWindows(view)
+		compactMulti := expanded && activeCount >= 3 && cardHeight > 0 && cardHeight <= 165
+		tallMulti := expanded && activeCount >= 3 && cardHeight > 165
+
 		barGap := float32(8)
-		if expanded {
+		barHeight := float32(presentation.BarHeight)
+		rowGap := float32(5)
+		primaryFont := float32(18)
+		extraFont := float32(12)
+		switch {
+		case compactMulti:
+			barGap = 5
+			barHeight = 6
+			rowGap = 2
+			primaryFont = 12.5
+			extraFont = 11.5
+		case tallMulti:
 			barGap = 12
+			rowGap = 5
+			primaryFont = 16
+			extraFont = 12
+		case expanded:
+			barGap = 10
 		}
-		ui.Column(c).FillWidth().Gap(barGap).Children(func() {
+
+		stack := ui.Column(c).FillWidth().Gap(barGap)
+		if tallMulti {
+			stack = stack.Grow(1).Justify(ui.SpaceBetween)
+		}
+		stack.Children(func() {
 			if expanded {
-				line := quotaTitle(read(view), view.Snapshot.ObservedAt)
-				ui.Column(c).FillWidth().Gap(float32(5)).Children(func() {
+				line := formatQuotaWindowLine(quotaTitle(read(view), view.Snapshot.ObservedAt), compactMulti)
+				ui.Column(c).FillWidth().Gap(rowGap).Children(func() {
 					if line != "" || known {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+						align := ui.End
+						if compactMulti {
+							align = ui.Center
+						}
+						ui.Row(c).FillWidth().AlignItems(align).Gap(float32(8)).Children(func() {
 							if line != "" {
-								ui.Text(c, line).FontSize(presentation.SizeQuickFine).Font("monospace").TextColor(presentation.PanelFaint).SingleLine()
+								ui.Text(c, line).FontSize(float32(10)).Font(presentation.MonoFontFamily).TextColor(presentation.PanelFaint).SingleLine().Grow(1).MinWidth(0)
 							}
-							ui.Spacer(c)
 							if known {
-								ui.Text(c, label).FontSize(presentation.SizeQuickFine).FontWeight(500).Font("monospace").TextColor(presentation.PanelInk).SingleLine()
+								ui.Text(c, label).FontSize(primaryFont).FontWeight(700).Font(presentation.MonoFontFamily).LetterSpacing(-0.3).TextColor(presentation.PanelInk).SingleLine().Shrink(0)
 							}
 						})
 					}
-					presentation.ProgressBar(c, used, mark.Bar, label, "已用额度")
+					presentation.ProgressBarSized(c, used, mark.Bar, barHeight, label, "已用额度")
 				})
 			} else {
-				// 进度条使用区块自身的颜色，让额度读起来像是该区块的一部分。
 				presentation.ProgressBar(c, used, mark.Bar, label, "已用额度")
 			}
-			if len(windows) > 1 && windows[1].hasLeft {
-				long := windows[1]
-				longUsed := 100 - long.remaining
-				longPct := strconv.FormatInt(longUsed, 10) + "%"
-				ui.Column(c).FillWidth().Gap(float32(5)).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, quotaTitle(long, view.Snapshot.ObservedAt)).FontSize(presentation.SizeQuickFine).Font("monospace").TextColor(presentation.PanelFaint).SingleLine()
-						ui.Spacer(c)
-						ui.Text(c, longPct).
-							FontSize(presentation.SizeQuickFine).FontWeight(500).Font("monospace").TextColor(presentation.PanelInk).SingleLine()
+			for _, extra := range windows[1:] {
+				if !extra.hasLeft {
+					continue
+				}
+				extraUsed := 100 - extra.remaining
+				extraPct := strconv.FormatInt(extraUsed, 10) + "%"
+				extraLine := formatQuotaWindowLine(quotaTitle(extra, view.Snapshot.ObservedAt), compactMulti)
+				ui.Column(c).FillWidth().Gap(rowGap).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+						ui.Text(c, extraLine).FontSize(float32(10)).Font(presentation.MonoFontFamily).TextColor(presentation.PanelFaint).SingleLine().Grow(1).MinWidth(0)
+						ui.Text(c, extraPct).
+							FontSize(extraFont).FontWeight(600).Font(presentation.MonoFontFamily).TextColor(presentation.PanelInk).SingleLine().Shrink(0)
 					})
-					presentation.ProgressBar(c, longUsed, mark.Bar, longPct, "长周期已用额度")
+					presentation.ProgressBarSized(c, extraUsed, presentation.ColorText, barHeight, extraPct, "附加周期已用额度")
 				})
 			}
 		})
@@ -102,8 +136,10 @@ func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool) {
 	if message := view.Snapshot.Message; message != "" {
 		presentation.Notice(c, presentation.NotePlain, message)
 	}
-	if s.loginNotice != "" {
-		presentation.Notice(c, presentation.NotePlain, s.loginNotice)
+	if !view.NeedsCredentials() {
+		if notice := s.loginNoticeFor(view.Panel.ProviderID); notice != "" {
+			presentation.Notice(c, presentation.NotePlain, notice)
+		}
 	}
 }
 
@@ -174,6 +210,35 @@ func (s *State) providerName(providerID string) string {
 // 该工作在主线程之外运行：macOS 上查找 CLI 需要询问用户的登录 shell，可能耗时；
 // 点击回调必须立即返回，绝不能等待其它进程。
 // loginFailure 说明登录为何无法启动，措辞指向按钮对应的服务。
+func formatQuotaWindowLine(line string, ultraCompact bool) string {
+	if ultraCompact {
+		return strings.ReplaceAll(line, "下次重置 ", "")
+	}
+	return compactQuotaLine(line)
+}
+
+func countActiveWindows(view panel.View) int {
+	if !view.HasSnapshot || !IsQuota(view) {
+		return 0
+	}
+	n := 0
+	for _, w := range readWindows(view) {
+		if w.hasLeft {
+			n++
+		}
+	}
+	return n
+}
+
+func compactQuotaLine(line string) string {
+	if len(line) <= 32 {
+		return line
+	}
+	s := strings.ReplaceAll(line, "下次重置 ", "重置 ")
+	s = strings.ReplaceAll(s, " / ", "/")
+	return s
+}
+
 func loginFailure(err error, name string) string {
 	switch {
 	case errors.Is(err, domain.ErrLoginCommandMissing):

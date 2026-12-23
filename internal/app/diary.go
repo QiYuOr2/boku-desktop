@@ -13,6 +13,13 @@ func (s *State) diarySection(c *ui.Context, head *ui.Handle) {
 	}
 }
 
+func (s *State) cloudSyncSection(c *ui.Context, head *ui.Handle) {
+	s.useDesign(c)
+	if s.diaryUI != nil {
+		s.diaryUI.SyncSettingsView(c, head, s.cloudMark)
+	}
+}
+
 func (s *State) openDiary() {
 	if s.diaryUI == nil {
 		return
@@ -27,6 +34,15 @@ func (s *State) openDiarySettings() {
 	}
 	s.settingsInstant = true
 	s.openSettingsSection(sectionDiary)
+}
+
+func (s *State) openCloudSyncSettings() {
+	s.openMainPage(presentation.PageSettings)
+	if s.diaryUI != nil {
+		s.diaryUI.ReloadSyncSettings()
+	}
+	s.settingsInstant = true
+	s.openSettingsSection(sectionCloudSync)
 }
 
 // StartDiaryAutoSync 在应用就绪后安排日记云同步的初始自动拉取。

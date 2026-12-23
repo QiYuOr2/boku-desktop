@@ -134,6 +134,15 @@ var grokSVG []byte
 //go:embed github.svg
 var githubSVG []byte
 
+//go:embed antigravity.svg
+var antigravitySVG []byte
+
+//go:embed smartenergy.svg
+var smartEnergySVG []byte
+
+//go:embed cloud.svg
+var cloudSVG []byte
+
 //go:embed tv.svg
 var tvSVG []byte
 
@@ -213,6 +222,15 @@ func Grok() []byte { return grokSVG }
 
 // GitHub 返回 GitHub 标志，取调用方当前颜色。
 func GitHub() []byte { return githubSVG }
+
+// Antigravity 返回 Antigravity 标志，取调用方当前颜色。
+func Antigravity() []byte { return antigravitySVG }
+
+// SmartEnergy 返回智慧用电面板的闪电标志，取调用方当前颜色。
+func SmartEnergy() []byte { return smartEnergySVG }
+
+// Cloud 返回云同步设置的云朵标志，取调用方当前颜色。
+func Cloud() []byte { return cloudSVG }
 
 // TV 返回用于定时动画更新块的小电视标志。
 func TV() []byte { return tvSVG }

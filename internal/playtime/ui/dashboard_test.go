@@ -5,38 +5,49 @@ import (
 	"time"
 )
 
-func TestComputeDashboardMetricsAdaptsWidthAndHeight(t *testing.T) {
-	narrow := computeDashboardMetrics(458, 292)
-	if !narrow.narrow {
-		t.Fatal("458×292 should be narrow")
+func TestComputeDashboardMetricsAdaptsWithoutOverflow(t *testing.T) {
+	// 覆盖 3×6、4×6、3×12、4×12、5×12 等所有允许尺寸，保证周柱图、月热力与排行均不超 bodyH。
+	sizes := []struct {
+		name      string
+		w, h      float32
+		expectNar bool
+	}{
+		{"3x6", 477, 236, true},
+		{"4x6", 477, 318, true},
+		{"3x12", 964, 236, false},
+		{"4x12", 964, 318, false},
+		{"5x12", 964, 400, false},
 	}
-	if narrow.monthCell < 22 || narrow.monthCell > 26 {
-		t.Fatalf("narrow 3×4 monthCell = %v, want 22..26", narrow.monthCell)
-	}
-	if narrow.weekPlotH < 130 {
-		t.Fatalf("narrow 3×4 weekPlotH = %v, want >= 130 to avoid bottom blank gap", narrow.weekPlotH)
-	}
-	if narrow.rankLimit < 4 {
-		t.Fatalf("narrow 3×4 rankLimit = %d, want >= 4", narrow.rankLimit)
+	for _, tc := range sizes {
+		m := computeDashboardMetrics(tc.w, tc.h)
+		if m.narrow != tc.expectNar {
+			t.Fatalf("%s narrow = %v, want %v", tc.name, m.narrow, tc.expectNar)
+		}
+		// 周柱左栏总高：figure(46) + gap(8) + pad(8) + weekPlotH + gap(4) + label(14) = 80 + weekPlotH。
+		if 80+m.weekPlotH > m.bodyH {
+			t.Fatalf("%s week plot overflows bodyH: 80+%v > %v", tc.name, m.weekPlotH, m.bodyH)
+		}
+		// 月历左栏总高（最坏 6 周）：weekday(14) + 2*gap(8) + 6*monthCell + 5*monthGap + legend(14) = 36 + 6*monthCell + 5*monthGap。
+		monthTotal := 36 + 6*m.monthCell + 5*m.monthGap
+		if monthTotal > m.bodyH {
+			t.Fatalf("%s month grid overflows bodyH: %v > %v", tc.name, monthTotal, m.bodyH)
+		}
+		if m.rankLimit < 2 {
+			t.Fatalf("%s rankLimit = %d, want >= 2", tc.name, m.rankLimit)
+		}
 	}
 
-	wide4 := computeDashboardMetrics(928, 292)
-	if wide4.narrow {
-		t.Fatal("928×292 should not be narrow")
+	wide3 := computeDashboardMetrics(964, 236)
+	wide4 := computeDashboardMetrics(964, 318)
+	wide5 := computeDashboardMetrics(964, 400)
+	if wide4.weekPlotH <= wide3.weekPlotH {
+		t.Fatalf("4×12 weekPlotH (%v) should exceed 3×12 (%v)", wide4.weekPlotH, wide3.weekPlotH)
 	}
-	if wide4.monthCell != 26 {
-		t.Fatalf("wide 6×4 monthCell = %v, want 26", wide4.monthCell)
-	}
-
-	wide5 := computeDashboardMetrics(928, 368)
 	if wide5.weekPlotH <= wide4.weekPlotH {
-		t.Fatalf("6×5 weekPlotH (%v) should exceed 6×4 (%v)", wide5.weekPlotH, wide4.weekPlotH)
+		t.Fatalf("5×12 weekPlotH (%v) should exceed 4×12 (%v)", wide5.weekPlotH, wide4.weekPlotH)
 	}
-	if wide5.monthCell <= wide4.monthCell {
-		t.Fatalf("6×5 monthCell (%v) should exceed 6×4 (%v)", wide5.monthCell, wide4.monthCell)
-	}
-	if wide5.rankLimit <= wide4.rankLimit {
-		t.Fatalf("6×5 rankLimit (%d) should exceed 6×4 (%d)", wide5.rankLimit, wide4.rankLimit)
+	if wide4.monthCell <= wide3.monthCell {
+		t.Fatalf("4×12 monthCell (%v) should exceed 3×12 (%v)", wide4.monthCell, wide3.monthCell)
 	}
 }
 

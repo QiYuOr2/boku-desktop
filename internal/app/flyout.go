@@ -34,15 +34,217 @@ func (s *State) menu() *mygo.Menu {
 	return mygo.NewMenu(items)
 }
 
-// popUpMenu 仅在本次右键单击时在图标旁显示菜单，如框架的 menubar 示例所做：
-// 若菜单一直设置着，每次左键单击都会变成菜单，而左键正是打开面板的方式。
+const (
+	trayMenuWidth       = 200
+	trayMenuPad         = 6
+	trayMenuRowHeight   = 32
+	trayMenuRowGap      = 2
+	trayMenuDividerH    = 9
+	trayMenuBorderInset = 2
+)
+
+type trayMenuEntry struct {
+	key     string
+	label   string
+	hint    string
+	mark    *ui.SVG
+	motion  presentation.IconMotion
+	divider bool
+	accent  bool
+	danger  bool
+	action  func()
+}
+
+func (s *State) trayMenuEntries() []trayMenuEntry {
+	entries := []trayMenuEntry{
+		{key: "main", label: "打开主窗口", mark: s.layoutMark, motion: presentation.IconMotionPop, action: s.openMainWindow},
+		{key: "panel", label: "打开面板", mark: s.gaugeMark, motion: presentation.IconMotionPop, action: s.Toggle},
+		{divider: true},
+	}
+	if s.flashUI != nil {
+		entries = append(entries, trayMenuEntry{
+			key: "flash", label: "记一条便签", mark: s.flashMark, motion: presentation.IconMotionTilt, action: s.openFlashCapture,
+		})
+	}
+	if s.diaryUI != nil {
+		entries = append(entries, trayMenuEntry{
+			key: "diary", label: "日记", mark: s.diaryMark, motion: presentation.IconMotionTilt, action: s.openDiary,
+		})
+	}
+	settingsHint := "Ctrl+,"
+	if runtime.GOOS == "darwin" {
+		settingsHint = "⌘,"
+	}
+	entries = append(entries, trayMenuEntry{
+		key: "settings", label: "设置", hint: settingsHint, mark: s.settingsMark, motion: presentation.IconMotionGear, action: s.openSettings,
+	})
+	if s.updates != nil {
+		if label, show := updateMenuLabel(s.updateState()); show {
+			entries = append(entries, trayMenuEntry{
+				key: "update", label: label, mark: s.refreshMark, motion: presentation.IconMotionSpin, accent: true, action: s.installUpdate,
+			})
+		}
+	}
+	entries = append(entries,
+		trayMenuEntry{divider: true},
+		trayMenuEntry{
+			key: "quit", label: "退出 " + appName, mark: s.quitMark, motion: presentation.IconMotionNudgeRight, danger: true, action: s.quit,
+		},
+	)
+	return entries
+}
+
+func trayMenuHeight(entries []trayMenuEntry) int {
+	h := trayMenuPad*2 + trayMenuBorderInset
+	for i, item := range entries {
+		if i > 0 {
+			h += trayMenuRowGap
+		}
+		if item.divider {
+			h += trayMenuDividerH
+		} else {
+			h += trayMenuRowHeight
+		}
+	}
+	return h
+}
+
+func (s *State) closeTrayMenu() {
+	if s.trayMenu != nil {
+		s.trayMenu.Close()
+	}
+}
+
+// popUpMenu 在托盘图标右键时弹出 Boku 自绘硬件风格快捷菜单（含分层可动 kubai-icons 与快捷键提示），
+// 与左键面板互斥，点击菜单外区域或选中任意动作后自动收起。
 func (s *State) popUpMenu() {
 	if s.panel != nil {
 		s.panel.Close()
 	}
-	s.tray.SetMenu(s.menu())
-	defer s.tray.SetMenu(nil)
-	s.tray.PopUpMenu()
+	if s.trayMenu != nil {
+		s.trayMenu.Close()
+		return
+	}
+	if s.tray == nil {
+		return
+	}
+	entries := s.trayMenuEntries()
+	popover := s.quickWindowUsesPopover()
+	menuWin := mygo.NewFlyout(mygo.FlyoutOptions{
+		Tray:      s.tray,
+		Placement: quickWindowPlacement(runtime.GOOS, popover),
+		Gap:       4,
+		Width:     trayMenuWidth,
+		Height:    trayMenuHeight(entries),
+		Focusable: true,
+		Shadow:    true,
+		Popover:   popover,
+		Content:   ui.View(s.trayMenuView),
+	})
+	s.trayMenu = menuWin
+	menuWin.OnClosed(func() {
+		if s.trayMenu == menuWin {
+			s.trayMenu = nil
+		}
+	})
+}
+
+func (s *State) trayMenuView(c *ui.Context) {
+	s.useDesign(c)
+	c.Root().Background(ui.Transparent)
+	entries := s.trayMenuEntries()
+
+	card := ui.Column(c).
+		Fill().
+		Background(presentation.ColorSurface).
+		Padding(float32(trayMenuPad)).
+		Gap(float32(trayMenuRowGap))
+	switch {
+	case c.Vibrancy():
+	case runtime.GOOS == "windows":
+	case runtime.GOOS == "darwin":
+		card.Radius(float32(8)).Clip()
+	default:
+		card.Radius(float32(8)).Border(1, presentation.ColorBorder).Clip()
+	}
+
+	card.Children(func() {
+		for idx, item := range entries {
+			if item.divider {
+				ui.Box(c).FillWidth().Height(float32(trayMenuDividerH)).Padding(float32(4), float32(6)).Children(func() {
+					ui.Box(c).FillWidth().Height(1).Background(presentation.ColorHairline)
+				})
+				continue
+			}
+			entry := item
+			c.Key("tray-menu-" + entry.key + "-" + string(rune('0'+idx)))
+			row := ui.ButtonBase(c).
+				Label(entry.label).
+				FillWidth().
+				Height(float32(trayMenuRowHeight)).
+				Padding(0, float32(10)).
+				Radius(float32(5)).
+				Background(ui.Transparent).
+				Transition(presentation.HoverTransition).
+				AlignItems(ui.Center).
+				Justify(ui.Start).
+				Gap(float32(9)).
+				Cursor(ui.CursorPointer)
+			hovered := row.Hovered() || row.Focused()
+			ink := presentation.ColorText
+			iconInk := presentation.ColorTextMuted
+			if entry.accent {
+				ink = presentation.ColorBrand
+				iconInk = presentation.ColorBrand
+			}
+			switch {
+			case entry.danger && row.Pressed():
+				row = row.Background(presentation.ColorDanger.Alpha(0.18))
+				ink = presentation.ColorDanger
+				iconInk = presentation.ColorDanger
+			case entry.danger && hovered:
+				row = row.Background(presentation.ColorDanger.Alpha(0.10))
+				ink = presentation.ColorDanger
+				iconInk = presentation.ColorDanger
+			case row.Pressed():
+				row = row.Background(presentation.ColorActive)
+				iconInk = presentation.ColorText
+			case hovered:
+				row = row.Background(presentation.ColorHover)
+				if !entry.accent {
+					iconInk = presentation.ColorText
+				}
+			}
+			row.Children(func() {
+				if entry.mark != nil {
+					presentation.AnimatedIcon(c, entry.mark, float32(15), iconInk, hovered, entry.motion)
+				}
+				ui.Text(c, entry.label).
+					FontSize(float32(12.5)).
+					FontWeight(500).
+					TextColor(ink).
+					SingleLine().
+					Grow(1).
+					MinWidth(0)
+				if entry.accent {
+					presentation.InstrumentDot(c, presentation.ColorBrand)
+				} else if entry.hint != "" {
+					ui.Text(c, entry.hint).
+						FontSize(float32(10.5)).
+						Font(presentation.MonoFontFamily).
+						TextColor(presentation.ColorTextFaint).
+						SingleLine().
+						Shrink(0)
+				}
+			})
+			if row.Clicked() {
+				s.closeTrayMenu()
+				if entry.action != nil {
+					entry.action()
+				}
+			}
+		}
+	})
 }
 
 // Toggle 在托盘图标旁打开快捷窗口，若已打开则关闭。它是托盘点击、菜单项和全局快捷键调用的入口，
@@ -103,6 +305,7 @@ func quickWindowPlacement(goos string, popover bool) mygo.Placement {
 //
 // 每次打开都重新创建窗口，而不是隐藏复用：flyout 在创建时贴靠托盘，复用会停在它首次显示的位置。
 func (s *State) Open() {
+	s.closeTrayMenu()
 	popover := s.quickWindowUsesPopover()
 	panel := mygo.NewFlyout(mygo.FlyoutOptions{
 		Tray:      s.tray,
@@ -219,11 +422,9 @@ func (s *State) View(c *ui.Context) {
 		box.Radius(presentation.RadiusCard).Border(1, presentation.ColorBorder).Clip()
 	}
 	box.Children(func() {
-		s.flyoutHeader(c)
-		presentation.Hairline(c)
 		body := ui.Scroll(c).FillWidth().Grow(1)
 		body.Children(func() {
-			ui.Column(c).FillWidth().Padding(float32(12)).Gap(float32(10)).Children(func() {
+			ui.Column(c).FillWidth().Padding(float32(10)).Gap(float32(8)).Children(func() {
 				s.quickLayoutBlocks(c)
 				s.translationUI.QuickView(c)
 			})
@@ -233,44 +434,22 @@ func (s *State) View(c *ui.Context) {
 	})
 }
 
-func (s *State) flyoutHeader(c *ui.Context) {
-	ui.Row(c).
-		FillWidth().
-		Shrink(0).
-		Background(presentation.ColorSidebar).
-		Padding(float32(10), float32(12), float32(10), float32(14)).
-		AlignItems(ui.Center).
-		Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-				if s.appIcon != nil {
-					ui.Image(c, s.appIcon).Size(float32(22), float32(22)).Fit(ui.Contain).Shrink(0)
-				}
-				ui.Text(c, appName).
-					FontSize(float32(14)).
-					FontWeight(600).
-					TextColor(presentation.ColorText).
-					SingleLine()
-			})
-			ui.Spacer(c)
-			if button := presentation.RefreshButton(c, s.refreshMark, s.anyRefreshing(), false); button.Clicked() && !s.anyRefreshing() {
-				s.refreshAllManual()
-			}
-		})
-}
-
-// flyoutFooter 按视觉稿 1:1 绘制悬浮窗底栏：左侧「打开主窗口」入口，右侧短版本号 + 二维码 / 截图 / 退出。
+// flyoutFooter 绘制悬浮窗底部的紧凑功能条（移除顶部冗余品牌栏，把空间完整留给内容卡片）：
+// 左侧「打开主窗口」，右侧集中放置刷新 / 二维码 / 截图翻译 / 退出等高频动作。
 func (s *State) flyoutFooter(c *ui.Context) {
 	ui.Row(c).
 		FillWidth().
 		Shrink(0).
 		Background(presentation.ColorSidebar).
-		Padding(float32(8), float32(12), float32(8), float32(14)).
+		Padding(float32(6), float32(10), float32(6), float32(10)).
 		AlignItems(ui.Center).
 		Children(func() {
 			openBtn := ui.ButtonBase(c).
 				Label("打开主窗口").
-				Radius(float32(6)).
-				Padding(float32(3), float32(6)).
+				Tooltip("打开主窗口 · "+s.versionLine()).
+				Radius(float32(5)).
+				Padding(float32(4), float32(7)).
+				Transition(presentation.HoverTransition).
 				AlignItems(ui.Center).
 				Gap(float32(6)).
 				Cursor(ui.CursorPointer)
@@ -284,7 +463,7 @@ func (s *State) flyoutFooter(c *ui.Context) {
 				ink = presentation.ColorText
 			}
 			openBtn.Children(func() {
-				ui.Icon(c, s.layoutMark).Size(float32(13), float32(13)).Shrink(0).TextColor(ink)
+				presentation.AnimatedIcon(c, s.layoutMark, float32(13), ink, openBtn.Hovered() || openBtn.Focused(), presentation.IconMotionPop)
 				ui.Text(c, "打开主窗口").FontSize(float32(12)).FontWeight(500).TextColor(ink).SingleLine()
 			})
 			if openBtn.Clicked() {
@@ -292,30 +471,21 @@ func (s *State) flyoutFooter(c *ui.Context) {
 				s.openMainWindow()
 			}
 			ui.Spacer(c)
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(4)).Children(func() {
-				ver := strings.TrimSpace(s.version)
-				if ver == "" {
-					ver = "dev"
-				} else if !strings.HasPrefix(ver, "v") {
-					ver = "v" + ver
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(2)).Children(func() {
+				if button := presentation.QuietRefreshButton(c, s.refreshMark, s.anyRefreshing()); button.Clicked() && !s.anyRefreshing() {
+					s.refreshAllManual()
 				}
-				ui.Text(c, ver).
-					FontSize(presentation.SizeQuickTiny).
-					Font("monospace").
-					TextColor(presentation.PanelFaint).
-					SingleLine().
-					Shrink(0)
 				if s.translationUI.HasScreenshot() {
-					if button := presentation.QuietIconButton(c, s.qrMark, "识别二维码"); button.Clicked() {
+					if button := presentation.QuietIconButtonWithMotion(c, s.qrMark, "识别二维码", presentation.IconMotionPop); button.Clicked() {
 						slog.Info("QR recognition button clicked", "event", "qr_recognition_requested", "source", "quick_window")
 						s.translationUI.StartQRRecognition()
 					}
-					if button := presentation.QuietIconButton(c, s.screenshotMark, "截图翻译"); button.Clicked() {
+					if button := presentation.QuietIconButtonWithMotion(c, s.screenshotMark, "截图翻译", presentation.IconMotionPop); button.Clicked() {
 						slog.Info("screenshot translation button clicked", "event", "screenshot_translation_requested", "source", "quick_window")
 						s.translationUI.StartScreenshotTranslation()
 					}
 				}
-				if button := presentation.QuietIconButton(c, s.quitMark, "退出"); button.Clicked() {
+				if button := presentation.QuietIconButtonWithMotion(c, s.quitMark, "退出", presentation.IconMotionNudgeRight); button.Clicked() {
 					slog.Info("quit button clicked", "event", "quit_requested", "source", "quick_window")
 					s.quit()
 				}

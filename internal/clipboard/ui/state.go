@@ -7,6 +7,9 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"boku/internal/clipboard"
@@ -32,11 +35,15 @@ type State struct {
 	copiedEntry     string
 	copiedAt        time.Time
 	clipboardStatus string
+	selectedID      string
 
-	masonryWidth float32
-	images       map[string]*clipPreviewImage
-	imageLoading map[string]bool
-	imageFailed  map[string]bool
+	masonryWidth     float32
+	images           map[string]*clipPreviewImage
+	imageLoading     map[string]bool
+	imageFailed      map[string]bool
+	fileImages       map[string]*clipPreviewImage
+	fileImageLoading map[string]bool
+	fileImageFailed  map[string]bool
 }
 
 func New(service *clipboard.Clipboard, host presentation.Host, open func()) *State {
@@ -94,14 +101,90 @@ func (s *State) previewImage(ref string) *clipPreviewImage {
 	return nil
 }
 
+const maxPreviewFileImageBytes = 32 << 20
+
+// isImageFilePath 报告本地路径扩展名是否属于常见可渲染图片格式。
+func isImageFilePath(path string) bool {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(path))) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp":
+		return true
+	default:
+		return false
+	}
+}
+
+// previewFileImage 按需在后台读取并解码剪贴板文件列表中的本地图片，绘制帧内不做磁盘 I/O。
+func (s *State) previewFileImage(path string) *clipPreviewImage {
+	clean := strings.TrimSpace(path)
+	if s == nil || clean == "" || !isImageFilePath(clean) {
+		return nil
+	}
+	if img, ok := s.fileImages[clean]; ok {
+		return img
+	}
+	if s.fileImageLoading[clean] || s.fileImageFailed[clean] {
+		return nil
+	}
+	if s.fileImageLoading == nil {
+		s.fileImageLoading = make(map[string]bool)
+	}
+	s.fileImageLoading[clean] = true
+	go func() {
+		var loaded *clipPreviewImage
+		info, err := os.Stat(clean)
+		if err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= maxPreviewFileImageBytes {
+			var data []byte
+			data, err = os.ReadFile(clean)
+			if err == nil && len(data) > 0 {
+				cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(data))
+				bmp, decErr := ui.DecodeBitmap(data)
+				if decErr == nil && bmp != nil {
+					w, h := 0, 0
+					if cfgErr == nil {
+						w, h = cfg.Width, cfg.Height
+					}
+					loaded = &clipPreviewImage{bitmap: bmp, width: w, height: h}
+				} else {
+					err = decErr
+				}
+			}
+		} else if err == nil {
+			err = os.ErrInvalid
+		}
+		apply := func() {
+			delete(s.fileImageLoading, clean)
+			if err != nil || loaded == nil {
+				if s.fileImageFailed == nil {
+					s.fileImageFailed = make(map[string]bool)
+				}
+				s.fileImageFailed[clean] = true
+			} else {
+				if s.fileImages == nil {
+					s.fileImages = make(map[string]*clipPreviewImage)
+				}
+				s.fileImages[clean] = loaded
+			}
+			s.host.Refresh()
+		}
+		s.host.OnMain(apply)
+	}()
+	return nil
+}
+
 func (s *State) pruneImageCache(entries []domain.ClipboardEntry) {
-	if s == nil || (len(s.images) == 0 && len(s.imageFailed) == 0) {
+	if s == nil || (len(s.images) == 0 && len(s.imageFailed) == 0 && len(s.fileImages) == 0 && len(s.fileImageFailed) == 0) {
 		return
 	}
 	keep := make(map[string]bool, len(entries))
+	keepFiles := make(map[string]bool)
 	for _, entry := range entries {
 		if entry.ImageRef != "" {
 			keep[entry.ImageRef] = true
+		}
+		for _, f := range entry.Files {
+			if clean := strings.TrimSpace(f); clean != "" {
+				keepFiles[clean] = true
+			}
 		}
 	}
 	for ref := range s.images {
@@ -112,6 +195,16 @@ func (s *State) pruneImageCache(entries []domain.ClipboardEntry) {
 	for ref := range s.imageFailed {
 		if !keep[ref] {
 			delete(s.imageFailed, ref)
+		}
+	}
+	for f := range s.fileImages {
+		if !keepFiles[f] {
+			delete(s.fileImages, f)
+		}
+	}
+	for f := range s.fileImageFailed {
+		if !keepFiles[f] {
+			delete(s.fileImageFailed, f)
 		}
 	}
 }

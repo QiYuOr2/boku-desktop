@@ -454,3 +454,52 @@ func TestRefreshFetchesEpisodesConcurrentlyWithBoundedLimit(t *testing.T) {
 		t.Fatalf("max concurrent episode requests = %d, want in [2, %d]", peak, bangumiConcurrency)
 	}
 }
+
+func TestNeedsRefreshRunsOncePerShanghaiDay(t *testing.T) {
+	section := NewSection()
+	section.Set(Settings{Enabled: true, Username: "sai", RefreshMinutes: 5})
+	service, err := New(httpc.New(httpc.Options{UserAgent: "Boku/test"}), section, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 上海 2026-10-20 09:00（UTC 01:00）
+	morning := time.Date(2026, 10, 20, 1, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return morning }
+
+	if !service.NeedsRefresh() {
+		t.Fatal("expected initial empty state to need refresh")
+	}
+
+	service.record([]domain.EpisodeRelease{{SubjectID: 7, SubjectName: "番剧A", EpisodeID: 1, AirDate: morning}}, nil)
+	if service.NeedsRefresh() {
+		t.Fatal("should not need refresh right after today's fetch")
+	}
+
+	// 同日 10 小时后（上海 19:00），即使已远超旧 5 分钟间隔也不再自动刷新。
+	service.now = func() time.Time { return morning.Add(10 * time.Hour) }
+	if service.NeedsRefresh() {
+		t.Fatal("should not auto-refresh again on the same Shanghai day")
+	}
+
+	// 手动刷新失败但仍持有今日数据时，也不触发自动重试风暴。
+	service.record(nil, domain.ErrProviderTimeout)
+	if service.NeedsRefresh() {
+		t.Fatal("failed manual refresh with today's cache should not re-trigger auto refresh")
+	}
+
+	// 跨过上海午夜（2026-10-21 00:01 CST = 2026-10-20 16:01 UTC）后，需要新一日的首次刷新。
+	service.now = func() time.Time { return time.Date(2026, 10, 20, 16, 1, 0, 0, time.UTC) }
+	if !service.NeedsRefresh() {
+		t.Fatal("expected refresh after crossing Shanghai midnight")
+	}
+
+	// 切换用户名应立即失效今日缓存并触发刷新。
+	service.now = func() time.Time { return morning }
+	service.record([]domain.EpisodeRelease{{SubjectID: 7, SubjectName: "番剧A", EpisodeID: 1, AirDate: morning}}, nil)
+	if err := service.SetSettings(context.Background(), Settings{Enabled: true, Username: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	if !service.NeedsRefresh() {
+		t.Fatal("changing username should trigger refresh")
+	}
+}

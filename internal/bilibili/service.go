@@ -1,10 +1,10 @@
-// Package bilibili 监视用户显式配置的公开 UP 主页。
+// Package bilibili 监视用户显式配置的公开 UP 主页，维护本地缓存、轮询调度与关注列表状态。
+// 底层 Bilibili Web 接口协议由零依赖通用请求库 pkg/bilibiliclient 封装。
 package bilibili
 
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -12,120 +12,156 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"log/slog"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"boku/internal/contract/bilibili"
+	_ "golang.org/x/image/webp"
+
+	contract "boku/internal/contract/bilibili"
 	"boku/internal/domain"
 	"boku/internal/platform/httpc"
-)
-
-var apiBaseURL = bilibili.APIBaseURL
-var liveBaseURL = bilibili.LiveBaseURL
-
-const (
-	// dynamicFeedPath 是 space feed，唯一能在未登录下返回 UP 最新动态的接口。它受
-	// WBI 签名保护。
-	dynamicFeedPath = "/x/polymer/web-dynamic/v1/feed/space"
-
-	// riskControlCode 是 B 站的「签名被拒」码。密钥大约每天轮换，所以会用新密钥重试一次。
-	riskControlCode = -352
-
-	// feedAttempts 限制空结果在被采信前重试多少次。B 站对被限流的匿名请求返回空列表
-	// 而非错误，因此一次空结果说明不了什么。
-	feedAttempts = 3
-
-	// feedRetryPause 是这些尝试之间的停顿。它很短，因为刷新跑在定时器上且多个 UP 共享。
-	feedRetryPause = 400 * time.Millisecond
+	"boku/pkg/bilibiliclient"
 )
 
 type Service struct {
-	client  *httpc.Client
+	api     *bilibiliclient.Client
 	section *Section
 	store   StoreSettings
 	now     func() time.Time
-	session *session
-	// cache 保存每个关注 UP 最近一次的行，跨运行保留。
+	// cache 保存每个关注 UP 最近一次动态行、基础名片与头像字节，跨运行保留。
 	cache     *Cache
 	mu        sync.RWMutex
 	items     []domain.FollowedUpdate
+	profiles  map[int64]domain.FollowedCreator
 	fetchedAt time.Time
 	loading   bool
 	err       error
 	stop      context.CancelFunc
 	emit      func(previous, current []domain.FollowedUpdate)
-	// covers 保存已抓取的每个 UP 头像，按 UID 索引。
-	covers map[int64][]byte
+	// covers 保存已抓取的每个 UP 头像字节，coverURLs 记录对应头像 URL，避免重复下载未变更头像。
+	covers    map[int64][]byte
+	coverURLs map[int64]string
 }
 
 func New(client *httpc.Client, section *Section, store StoreSettings) (*Service, error) {
 	if client == nil || section == nil {
 		return nil, fmt.Errorf("%w: bilibili needs client and settings", domain.ErrInvalidArgument)
 	}
-	service := &Service{client: client, section: section, store: store, now: time.Now, covers: make(map[int64][]byte)}
-	service.session = newSession(client, func() time.Time { return service.now() })
-	return service, nil
+	api := bilibiliclient.New(bilibiliclient.Options{
+		HTTPClient:  client.StandardClient(),
+		APIBaseURL:  contract.APIBaseURL,
+		LiveBaseURL: contract.LiveBaseURL,
+	})
+	return NewWithClient(api, section, store, nil)
 }
 
 // NewWithCache 是带磁盘记录的 New。
-//
-// 服务一创建就恢复缓存，让冷启动显示已关注的 UP 而不是一次刷新还在进行时的空块。
-// 它是缓存：无法读取的文件只是未命中，绝不是失败。
 func NewWithCache(client *httpc.Client, section *Section, store StoreSettings, cache *Cache) (*Service, error) {
-	service, err := New(client, section, store)
-	if err != nil {
-		return nil, err
+	if client == nil || section == nil {
+		return nil, fmt.Errorf("%w: bilibili needs client and settings", domain.ErrInvalidArgument)
 	}
-	service.cache = cache
+	api := bilibiliclient.New(bilibiliclient.Options{
+		HTTPClient:  client.StandardClient(),
+		APIBaseURL:  contract.APIBaseURL,
+		LiveBaseURL: contract.LiveBaseURL,
+	})
+	return NewWithClient(api, section, store, cache)
+}
+
+// NewWithClient 允许注入已配置的零依赖 bilibiliclient.Client（便于复用或离线测试）。
+func NewWithClient(api *bilibiliclient.Client, section *Section, store StoreSettings, cache *Cache) (*Service, error) {
+	if api == nil || section == nil {
+		return nil, fmt.Errorf("%w: bilibili needs api client and settings", domain.ErrInvalidArgument)
+	}
+	service := &Service{
+		api:       api,
+		section:   section,
+		store:     store,
+		now:       time.Now,
+		cache:     cache,
+		profiles:  make(map[int64]domain.FollowedCreator),
+		covers:    make(map[int64][]byte),
+		coverURLs: make(map[int64]string),
+	}
 	service.restore()
 	return service, nil
 }
 
-// restore 在任何网络应答之前把缓存的行放上屏幕。
 func (s *Service) restore() {
 	settings := s.section.Settings()
 	if len(settings.UIDs) == 0 {
 		return
 	}
-	items, fetchedAt, ok := s.cache.Load(settings.UIDs)
-	if !ok || len(items) == 0 {
+	items, profiles, avatars, fetchedAt, ok := s.cache.LoadSnapshot(settings.UIDs)
+	if !ok || (len(items) == 0 && len(profiles) == 0) {
 		return
 	}
 	s.mu.Lock()
 	s.items = items
 	s.fetchedAt = fetchedAt
+	for uid, prof := range profiles {
+		s.profiles[uid] = prof
+	}
+	for uid, raw := range avatars {
+		s.covers[uid] = raw
+		if prof, exists := s.profiles[uid]; exists && prof.AvatarURL != "" {
+			s.coverURLs[uid] = prof.AvatarURL
+		}
+	}
 	s.mu.Unlock()
 }
 
-// persist 写入当前的行，让本次的应答在下次启动后仍在。失败由调用方记日志，绝不让刷新
-// 失败：数据无论如何已经显示在屏幕上。
 func (s *Service) persist(items []domain.FollowedUpdate, at time.Time) error {
-	return s.cache.Save(items, at)
+	s.mu.RLock()
+	profiles := make(map[int64]domain.FollowedCreator, len(s.profiles))
+	for uid, prof := range s.profiles {
+		profiles[uid] = prof
+	}
+	avatars := make(map[int64][]byte, len(s.covers))
+	for uid, raw := range s.covers {
+		avatars[uid] = append([]byte(nil), raw...)
+	}
+	s.mu.RUnlock()
+	return s.cache.SaveSnapshot(items, profiles, avatars, at)
 }
 
-// Avatar 返回某个 UP 已抓取的头像字节，没有则为 nil。展示层在视图路径之外把它们
-// 转成位图。
 func (s *Service) Avatar(uid int64) []byte {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return append([]byte(nil), s.covers[uid]...)
 }
+
+func (s *Service) Creator(uid int64) (domain.FollowedCreator, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if prof, ok := s.profiles[uid]; ok && strings.TrimSpace(prof.Name) != "" {
+		return prof, true
+	}
+	for _, item := range s.items {
+		if item.CreatorID == uid && strings.TrimSpace(item.CreatorName) != "" {
+			return domain.FollowedCreator{
+				ID:        item.CreatorID,
+				Name:      item.CreatorName,
+				AvatarURL: item.AvatarURL,
+			}, true
+		}
+	}
+	return domain.FollowedCreator{}, false
+}
+
 func (s *Service) Settings() Settings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.section.Settings()
 }
 
-// SetEmit 安装成功刷新后调用的观察者。展示层用它判断新开播或新动态是否值得提醒；
-// 服务从不 import 窗口或通知 API。
 func (s *Service) SetEmit(emit func(previous, current []domain.FollowedUpdate)) {
 	s.mu.Lock()
 	s.emit = emit
 	s.mu.Unlock()
 }
+
 func (s *Service) Enabled() bool       { return s.Settings().Enabled }
 func (s *Service) UIDs() []int64       { return append([]int64(nil), s.Settings().UIDs...) }
 func (s *Service) RefreshMinutes() int { return s.Settings().RefreshMinutes }
@@ -134,9 +170,18 @@ func (s *Service) Notifications() (bool, bool) {
 	v := s.Settings()
 	return v.LiveNotifications, v.DynamicNotifications
 }
+
 func (s *Service) Configure(ctx context.Context, enabled bool, ids []int64, minutes, dynamics int, liveNotice, dynamicNotice bool) error {
-	return s.ConfigureSettings(ctx, Settings{Enabled: enabled, UIDs: ids, RefreshMinutes: minutes, DynamicCount: dynamics, LiveNotifications: liveNotice, DynamicNotifications: dynamicNotice})
+	return s.ConfigureSettings(ctx, Settings{
+		Enabled:              enabled,
+		UIDs:                 ids,
+		RefreshMinutes:       minutes,
+		DynamicCount:         dynamics,
+		LiveNotifications:    liveNotice,
+		DynamicNotifications: dynamicNotice,
+	})
 }
+
 func (s *Service) ConfigureSettings(ctx context.Context, settings Settings) error {
 	var err error
 	if s.store != nil {
@@ -158,10 +203,6 @@ func (s *Service) ConfigureSettings(ctx context.Context, settings Settings) erro
 	return nil
 }
 
-// applyFollowedList 丢弃属于已不再关注 UP 的内容。
-//
-// 从设置中移除 UP 必须同时从块和磁盘记录中移除：描述用户已丢弃对象的行是对方要求
-// 删除的数据，留着意味着下次读文件时它又回来。
 func (s *Service) applyFollowedList(uids []int64) {
 	followed := make(map[int64]bool, len(uids))
 	for _, uid := range uids {
@@ -175,40 +216,211 @@ func (s *Service) applyFollowedList(uids []int64) {
 		}
 	}
 	s.items = kept
+	for uid := range s.profiles {
+		if !followed[uid] {
+			delete(s.profiles, uid)
+		}
+	}
 	for uid := range s.covers {
 		if !followed[uid] {
 			delete(s.covers, uid)
+			delete(s.coverURLs, uid)
 		}
 	}
+	hasKept := len(kept) > 0 || len(s.profiles) > 0
 	fetchedAt := s.fetchedAt
 	s.mu.Unlock()
 	if err := s.cache.Forget(uids); err != nil {
 		slog.Warn("the followed-UP record could not be pruned", "event", "bilibili_cache_unprunable", "error", err)
 	}
-	if len(kept) > 0 {
+	if hasKept {
 		_ = s.persist(kept, fetchedAt)
 	}
 }
+
 func (s *Service) View() ([]domain.FollowedUpdate, time.Time, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return append([]domain.FollowedUpdate(nil), s.items...), s.fetchedAt, s.loading, s.err
 }
+
 func (s *Service) NeedsRefresh() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	v := s.section.Settings()
 	return v.Enabled && len(v.UIDs) > 0 && !s.loading && (s.fetchedAt.IsZero() || s.now().Sub(s.fetchedAt) >= time.Duration(v.RefreshMinutes)*time.Minute || s.err != nil)
 }
+
 func (s *Service) RefreshIfNeeded(ctx context.Context) error {
-	if !s.NeedsRefresh() {
-		return nil
+	if s.NeedsRefresh() {
+		return s.Refresh(ctx)
 	}
-	return s.Refresh(ctx)
+	if err := s.refreshMissingCreators(ctx); err != nil {
+		return err
+	}
+	s.backfillMissingAvatars(ctx)
+	return nil
 }
 
-// Start 在托盘应用运行期间保持已配置的公开主页新鲜。一分钟的 tick 是刻意选择的最小
-// 刷新间隔；每次 tick 都重新读取当前设置，所以保存新的间隔无需第二个调度器或重启进程。
+// EnsureProfiles 仅为尚无本地名片缓存的 UID 拉取一次基础资料与头像。
+func (s *Service) EnsureProfiles(ctx context.Context, uids []int64) error {
+	missing := s.missingUIDs(uids)
+	if len(missing) == 0 {
+		return nil
+	}
+	statuses, err := s.api.FetchLiveStatuses(ctx, missing)
+	if err != nil {
+		return translateClientError(err)
+	}
+	avatarTargets := make(map[int64]string, len(missing))
+	updated := false
+	for _, uid := range missing {
+		prof := statuses[uid].Profile
+		if !prof.HasInfo() {
+			if card, cardErr := s.api.FetchCreatorCard(ctx, uid); cardErr == nil && card.HasInfo() {
+				prof = card
+			}
+		}
+		if prof.HasInfo() {
+			s.rememberProfile(toDomainCreator(prof))
+			updated = true
+			if prof.AvatarURL != "" {
+				avatarTargets[uid] = prof.AvatarURL
+			}
+		}
+	}
+	if len(avatarTargets) > 0 {
+		s.refreshAvatarMap(ctx, avatarTargets)
+	}
+	if updated {
+		s.mu.RLock()
+		items := append([]domain.FollowedUpdate(nil), s.items...)
+		fetchedAt := s.fetchedAt
+		s.mu.RUnlock()
+		if err := s.persist(items, fetchedAt); err != nil {
+			slog.Warn("the followed-UP profile cache could not be written", "event", "bilibili_cache_unwritable", "error", err)
+		}
+	}
+	return nil
+}
+
+func (s *Service) missingUIDs(uids []int64) []int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	have := make(map[int64]bool, len(s.items)+len(s.profiles))
+	for _, item := range s.items {
+		have[item.CreatorID] = true
+	}
+	for uid, prof := range s.profiles {
+		if strings.TrimSpace(prof.Name) != "" {
+			have[uid] = true
+		}
+	}
+	var missing []int64
+	for _, uid := range uids {
+		if uid > 0 && !have[uid] {
+			missing = append(missing, uid)
+		}
+	}
+	return missing
+}
+
+func (s *Service) refreshMissingCreators(ctx context.Context) error {
+	v := s.Settings()
+	if !v.Enabled || len(v.UIDs) == 0 {
+		return nil
+	}
+	missing := s.missingUIDs(v.UIDs)
+	if len(missing) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	if s.loading {
+		s.mu.Unlock()
+		return nil
+	}
+	s.loading = true
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); s.loading = false; s.mu.Unlock() }()
+
+	statuses, err := s.api.FetchLiveStatuses(ctx, missing)
+	if err != nil {
+		return translateClientError(err)
+	}
+	s.mu.RLock()
+	previous := append([]domain.FollowedUpdate(nil), s.items...)
+	fetchedAt := s.fetchedAt
+	s.mu.RUnlock()
+
+	avatarTargets := make(map[int64]string, len(missing))
+	merged := append([]domain.FollowedUpdate(nil), previous...)
+	for _, uid := range missing {
+		row, prof, ok, err := s.fetchCreatorWithStatus(ctx, uid, v.DynamicCount, statuses[uid])
+		if err != nil {
+			return err
+		}
+		if prof.Name != "" {
+			s.rememberProfile(prof)
+			if prof.AvatarURL != "" {
+				avatarTargets[uid] = prof.AvatarURL
+			}
+		}
+		if ok {
+			merged = append(merged, row)
+			if row.AvatarURL != "" {
+				avatarTargets[uid] = row.AvatarURL
+			}
+		}
+	}
+	sortRows(merged)
+	s.refreshAvatarMap(ctx, avatarTargets)
+
+	s.mu.Lock()
+	prevSnapshot, emit := append([]domain.FollowedUpdate(nil), s.items...), s.emit
+	s.items = append([]domain.FollowedUpdate(nil), merged...)
+	s.err = nil
+	s.mu.Unlock()
+	if emit != nil {
+		emit(prevSnapshot, append([]domain.FollowedUpdate(nil), merged...))
+	}
+	if err := s.persist(merged, fetchedAt); err != nil {
+		slog.Warn("the followed-UP record could not be written", "event", "bilibili_cache_unwritable", "error", err)
+	}
+	return nil
+}
+
+func (s *Service) backfillMissingAvatars(ctx context.Context) {
+	s.mu.RLock()
+	wanted := make(map[int64]string)
+	for _, item := range s.items {
+		if item.AvatarURL != "" && len(s.covers[item.CreatorID]) == 0 {
+			wanted[item.CreatorID] = item.AvatarURL
+		}
+	}
+	for uid, prof := range s.profiles {
+		if prof.AvatarURL != "" && len(s.covers[uid]) == 0 {
+			if _, exists := wanted[uid]; !exists {
+				wanted[uid] = prof.AvatarURL
+			}
+		}
+	}
+	items := append([]domain.FollowedUpdate(nil), s.items...)
+	fetchedAt := s.fetchedAt
+	beforeCount := len(s.covers)
+	s.mu.RUnlock()
+	if len(wanted) == 0 {
+		return
+	}
+	s.refreshAvatarMap(ctx, wanted)
+	s.mu.RLock()
+	afterCount := len(s.covers)
+	hasData := len(items) > 0 || len(s.profiles) > 0
+	s.mu.RUnlock()
+	if afterCount > beforeCount && hasData {
+		_ = s.persist(items, fetchedAt)
+	}
+}
+
 func (s *Service) Start(ctx context.Context) {
 	s.mu.Lock()
 	if s.stop != nil {
@@ -232,7 +444,6 @@ func (s *Service) Start(ctx context.Context) {
 	}()
 }
 
-// Stop 在应用退出前结束监视器的 ticker。
 func (s *Service) Stop() {
 	s.mu.Lock()
 	stop := s.stop
@@ -242,6 +453,7 @@ func (s *Service) Stop() {
 		stop()
 	}
 }
+
 func (s *Service) Refresh(ctx context.Context) error {
 	v := s.Settings()
 	if !v.Enabled || len(v.UIDs) == 0 {
@@ -255,41 +467,101 @@ func (s *Service) Refresh(ctx context.Context) error {
 	s.loading = true
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); s.loading = false; s.mu.Unlock() }()
+
 	s.mu.RLock()
 	previous := append([]domain.FollowedUpdate(nil), s.items...)
 	s.mu.RUnlock()
+
+	liveStatuses, err := s.api.FetchLiveStatuses(ctx, v.UIDs)
+	if err != nil {
+		err = translateClientError(err)
+		s.record(nil, err)
+		return err
+	}
+
 	items := make([]domain.FollowedUpdate, 0, len(v.UIDs))
+	avatarTargets := make(map[int64]string, len(v.UIDs))
 	for _, uid := range v.UIDs {
-		row, ok, err := s.fetchCreator(ctx, uid, v.DynamicCount)
+		row, prof, ok, err := s.fetchCreatorWithStatus(ctx, uid, v.DynamicCount, liveStatuses[uid])
 		if err != nil {
 			s.record(nil, err)
 			return err
 		}
+		if prof.Name != "" {
+			s.rememberProfile(prof)
+			if prof.AvatarURL != "" {
+				avatarTargets[uid] = prof.AvatarURL
+			}
+		}
 		if !ok {
-			// 空列表和「真的没有动态」长得一样，风控也会回这种结果。
-			// 已经展示过的帖子不能被这次空答案抹掉。直播行不保留：
-			// 这次直播接口已经明确说不在播。
 			row, ok = previousPost(previous, uid)
 		}
 		if ok {
 			items = append(items, row)
+			if row.AvatarURL != "" {
+				avatarTargets[uid] = row.AvatarURL
+			}
 		}
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].Live != items[j].Live {
-			return items[i].Live
-		}
-		return items[i].PublishedAt.After(items[j].PublishedAt)
-	})
-	// 头像不属于刷新成功的一部分：抓不到头像的那一行回落到它的标记。
-	s.refreshAvatars(ctx, items)
+	sortRows(items)
+	s.refreshAvatarMap(ctx, avatarTargets)
 	s.record(items, nil)
-	// 记录是刷新的重点：保留每个 UP 最后一行，让下次启动有内容可显示。写入失败值得
-	// 记一行日志，但不该让刷新失败。
 	if err := s.persist(items, s.now().UTC()); err != nil {
 		slog.Warn("the followed-UP record could not be written", "event", "bilibili_cache_unwritable", "error", err)
 	}
 	return nil
+}
+
+func (s *Service) fetchCreatorWithStatus(ctx context.Context, uid int64, dynamicCount int, liveStatus bilibiliclient.LiveRoomStatus) (domain.FollowedUpdate, domain.FollowedCreator, bool, error) {
+	posts, err := s.api.FetchDynamics(ctx, uid, dynamicCount)
+	if err != nil {
+		return domain.FollowedUpdate{}, domain.FollowedCreator{}, false, translateClientError(err)
+	}
+	var prof domain.FollowedCreator
+	if liveStatus.Profile.HasInfo() {
+		prof = toDomainCreator(liveStatus.Profile)
+	}
+	if liveStatus.Live {
+		row := toDomainLiveUpdate(liveStatus, s.now())
+		if prof.Name == "" && row.CreatorName != "" {
+			prof = domain.FollowedCreator{ID: uid, Name: row.CreatorName, AvatarURL: row.AvatarURL}
+		}
+		return row, prof, true, nil
+	}
+	if len(posts) > 0 {
+		newest := posts[0]
+		for _, post := range posts[1:] {
+			if post.PublishedAt.After(newest.PublishedAt) {
+				newest = post
+			}
+		}
+		row := toDomainDynamicUpdate(newest)
+		if row.CreatorName != "" {
+			prof = domain.FollowedCreator{ID: uid, Name: row.CreatorName, AvatarURL: row.AvatarURL}
+		}
+		return row, prof, true, nil
+	}
+	if prof.Name == "" {
+		if existing, ok := s.Creator(uid); ok {
+			prof = existing
+		} else if card, cardErr := s.api.FetchCreatorCard(ctx, uid); cardErr == nil && card.HasInfo() {
+			prof = toDomainCreator(card)
+		}
+	}
+	return domain.FollowedUpdate{}, prof, false, nil
+}
+
+func (s *Service) rememberProfile(prof domain.FollowedCreator) {
+	if prof.ID <= 0 || strings.TrimSpace(prof.Name) == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.profiles[prof.ID]
+	if prof.AvatarURL == "" {
+		prof.AvatarURL = prev.AvatarURL
+	}
+	s.profiles[prof.ID] = prof
 }
 
 func previousPost(items []domain.FollowedUpdate, uid int64) (domain.FollowedUpdate, bool) {
@@ -301,210 +573,6 @@ func previousPost(items []domain.FollowedUpdate, uid int64) (domain.FollowedUpda
 	return domain.FollowedUpdate{}, false
 }
 
-// fetchCreator 返回代表某个 UP 的那一行。
-//
-// 直播状态和时间线是两个独立的问题，两者始终都要问。UP 是否在直播与最近是否发帖
-// 无关：每天直播从不发帖的 UP 并不比直播间隙发帖的 UP「更不直播」。只在时间线为空时
-// 才问直播接口，会让正在直播的 UP 只要恰好有帖子就被显示成视频 UP。
-//
-// 有直播时这一行就是直播间，因为那是当下正在发生的事；否则是 UP 最新的帖子。既不
-// 直播也不发帖时返回无行。
-func (s *Service) fetchCreator(ctx context.Context, uid int64, dynamicCount int) (domain.FollowedUpdate, bool, error) {
-	live, err := s.fetchLive(ctx, uid)
-	if err != nil {
-		return domain.FollowedUpdate{}, false, err
-	}
-	posts, err := s.fetchPosts(ctx, uid, dynamicCount)
-	if err != nil {
-		return domain.FollowedUpdate{}, false, err
-	}
-	if live.Live {
-		return live, true, nil
-	}
-	if len(posts) == 0 {
-		return domain.FollowedUpdate{}, false, nil
-	}
-	newest := posts[0]
-	for _, post := range posts[1:] {
-		if post.PublishedAt.After(newest.PublishedAt) {
-			newest = post
-		}
-	}
-	return newest, true, nil
-}
-
-// fetchLive 询问 UP 此刻是否在直播。
-//
-// 它用同时返回房间、UP 名称和头像的接口，这样即使时间线为空、没有帖子可取名，直播行
-// 也是完整的。
-func (s *Service) fetchLive(ctx context.Context, uid int64) (domain.FollowedUpdate, error) {
-	endpoint := fmt.Sprintf("%s/room/v1/Room/get_status_info_by_uids?uids[]=%d", liveBaseURL, uid)
-	result, err := s.client.GetJSON(ctx, endpoint, browserHeaders())
-	if err != nil {
-		return domain.FollowedUpdate{}, err
-	}
-	s.absorbSession(result.Cookies)
-	return decodeLiveStatus(uid, result.Payload, s.now())
-}
-
-// fetchPosts 获取 UP 最新的帖子，不含置顶。
-func (s *Service) fetchPosts(ctx context.Context, uid int64, dynamicCount int) ([]domain.FollowedUpdate, error) {
-	payload, err := s.fetchFeed(ctx, uid)
-	if err != nil {
-		return nil, err
-	}
-	return decodeDynamics(uid, payload, dynamicCount)
-}
-
-// liveStatusResponse 是 get_status_info_by_uids 的应答。房间按 UID 索引而非以数组
-// 返回。
-type liveStatusResponse struct {
-	Code int `json:"code"`
-	Data map[string]struct {
-		Title      string `json:"title"`
-		RoomID     int64  `json:"room_id"`
-		UID        int64  `json:"uid"`
-		Online     int64  `json:"online"`
-		LiveStatus int    `json:"live_status"`
-		LiveTime   int64  `json:"live_time"`
-		Uname      string `json:"uname"`
-		Face       string `json:"face"`
-	} `json:"data"`
-}
-
-func decodeLiveStatus(uid int64, payload []byte, now time.Time) (domain.FollowedUpdate, error) {
-	var answer liveStatusResponse
-	if err := json.Unmarshal(payload, &answer); err != nil {
-		return domain.FollowedUpdate{}, bad("live status is not an object", payload)
-	}
-	if answer.Code != 0 {
-		return domain.FollowedUpdate{}, bad(rejected("live status API", answer.Code, ""), payload)
-	}
-	room, ok := answer.Data[strconv.FormatInt(uid, 10)]
-	if !ok || room.LiveStatus != 1 {
-		return domain.FollowedUpdate{}, nil
-	}
-	if room.RoomID <= 0 {
-		return domain.FollowedUpdate{}, bad("live room id is invalid", payload)
-	}
-	item := domain.FollowedUpdate{
-		CreatorID:    uid,
-		CreatorName:  strings.TrimSpace(room.Uname),
-		AvatarURL:    strings.TrimSpace(room.Face),
-		Kind:         "直播中",
-		Live:         true,
-		LiveRoomID:   room.RoomID,
-		LiveTitle:    strings.TrimSpace(room.Title),
-		LiveAudience: fmt.Sprint(room.Online),
-		URL:          fmt.Sprintf("https://live.bilibili.com/%d", room.RoomID),
-	}
-	if item.LiveTitle != "" {
-		item.Summary = item.LiveTitle
-	} else {
-		item.Summary = "正在直播"
-	}
-	// 直播从 live_time 开始并持续至今：描述当下之事的行排在任何帖子之上。
-	item.PublishedAt = now.UTC()
-	if room.LiveTime > 0 {
-		item.PublishedAt = time.Unix(room.LiveTime, 0).UTC()
-	}
-	return item, nil
-}
-
-// fetchFeed 为某个 UP 获取 feed，对查询签名，并重试那些没有带回任何条目的应答方式。
-//
-// B 站风控不会直接让匿名请求失败：它回 `code: 0` 加空列表。空应答与真的没有动态长得
-// 一样，所以空列表要短暂停顿后重试几次才被采信。只有重试之后「没有条目」才等于「这个
-// UP 什么都没发」。
-func (s *Service) fetchFeed(ctx context.Context, uid int64) ([]byte, error) {
-	s.session.ensureCookies(ctx)
-	params := map[string]string{
-		"host_mid": strconv.FormatInt(uid, 10),
-		"platform": "web",
-		"features": "itemOpusStyle",
-	}
-	var lastErr error
-	// lastEmpty 保存最后一个不含条目的良构应答。重试耗尽后由调用方解码它：
-	// 「这个 UP 什么都没有」本身是答案，必须作为答案交给解码器。
-	var lastEmpty []byte
-	for attempt := 0; attempt < feedAttempts; attempt++ {
-		if attempt > 0 {
-			if err := sleepContext(ctx, feedRetryPause); err != nil {
-				return nil, err
-			}
-		}
-		endpoint, ok := s.session.signedURL(ctx, apiBaseURL, dynamicFeedPath, params)
-		if !ok {
-			// 没有密钥就无法签名查询，而未签名的查询只会得到 -412 或 -352 而非数据。
-			return nil, badRejected("dynamic API", "the WBI keys could not be read", nil)
-		}
-		result, err := s.client.GetJSON(ctx, endpoint, s.session.headers())
-		if err != nil {
-			// 传输失败值得再试一次；被拒绝则不值得，因为它会完全一致地重复。
-			lastErr = err
-			if errors.Is(err, domain.ErrProviderUnauthorized) ||
-				errors.Is(err, domain.ErrProviderBadResponse) {
-				return nil, err
-			}
-			continue
-		}
-		s.session.absorbCookies(result.Cookies)
-		code, message, empty := inspectFeed(result.Payload)
-		if code == riskControlCode {
-			// 密钥轮换了，或签名未被接受。取一对新密钥并重新签名；这正是 -352 能自愈的原因。
-			s.session.invalidateKeys()
-			lastErr = badRejected("dynamic API", fmt.Sprintf("code %d", code), result.Payload)
-			continue
-		}
-		if code != 0 {
-			return nil, badRejected("dynamic API", feedRejection(code, message), result.Payload)
-		}
-		if empty {
-			lastErr, lastEmpty = nil, result.Payload
-			continue
-		}
-		return result.Payload, nil
-	}
-	if lastEmpty != nil {
-		return lastEmpty, nil
-	}
-	if lastErr != nil {
-		return nil, lastErr
-	}
-	return nil, nil
-}
-
-// absorbSession 保留直播应答下发的身份 cookie。
-func (s *Service) absorbSession(cookies []string) {
-	s.session.absorbCookies(cookies)
-}
-
-// inspectFeed 读出 feed 应答里的业务码，并报告列表是否为空。
-func inspectFeed(payload []byte) (code int, message string, empty bool) {
-	var page struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
-		Data    struct {
-			Items []json.RawMessage `json:"items"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(payload, &page); err != nil {
-		return 0, "", false
-	}
-	return page.Code, page.Message, len(page.Data.Items) == 0
-}
-
-// sleepContext 等待 d，刷新被取消时提前返回。
-func sleepContext(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
-}
 func (s *Service) record(items []domain.FollowedUpdate, err error) {
 	s.mu.Lock()
 	previous, emit := append([]domain.FollowedUpdate(nil), s.items...), s.emit
@@ -519,346 +587,104 @@ func (s *Service) record(items []domain.FollowedUpdate, err error) {
 	}
 }
 
-// dynamicPage 是 space feed 的应答。它的 modules 以单个对象按模块名到达：
-// module_author 放作者，module_dynamic 放帖子正文。这是 web 和 desktop 两个接口
-// 共同的形状，两者只在填充哪些模块上不同。
-type dynamicPage struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-	Data    struct {
-		Items []dynamicItem `json:"items"`
-	} `json:"data"`
-}
-
-type dynamicItem struct {
-	ID      string          `json:"id_str"`
-	Type    string          `json:"type"`
-	Modules dynamicItemBody `json:"modules"`
-}
-
-type dynamicItemBody struct {
-	Author  dynamicAuthor  `json:"module_author"`
-	Dynamic dynamicContent `json:"module_dynamic"`
-	// Tag 标记置顶帖。其他条目的该对象缺失（或为 null），存在时其文本为「置顶」。
-	Tag *struct {
-		Text string `json:"text"`
-	} `json:"module_tag"`
-}
-
-// pinned 报告该条目是否是 UP 置顶在时间线顶部的帖子。
-//
-// 置顶帖是他们想让人注意的旧帖，不是刚发的新帖，且在 feed 里最先出现。把第一个条目
-// 当成「最新」就会显示几个月前的帖子。
-func (v dynamicItem) pinned() bool {
-	return v.Modules.Tag != nil && strings.TrimSpace(v.Modules.Tag.Text) != ""
-}
-
-type dynamicAuthor struct {
-	MID   flexInt64 `json:"mid"`
-	Name  string    `json:"name"`
-	Face  string    `json:"face"`
-	PubTS flexInt64 `json:"pub_ts"`
-}
-
-// flexInt64 接受数字或存放数字的字符串。B 站对此并不一致：多数条目把 pub_ts 发成
-// 数字，少数发成字符串，一个类型不符的条目就会让整份 feed 无法解码。
-type flexInt64 int64
-
-func (v *flexInt64) UnmarshalJSON(data []byte) error {
-	text := strings.Trim(strings.TrimSpace(string(data)), `"`)
-	if text == "" || text == "null" {
-		*v = 0
-		return nil
-	}
-	n, err := strconv.ParseInt(text, 10, 64)
-	if err != nil {
-		// 浮点数或意外形状不值得让整份 feed 失败。
-		*v = 0
-		return nil
-	}
-	*v = flexInt64(n)
-	return nil
-}
-
-// dynamicContent 是帖子正文。
-//
-// 它是一个固定对象，每种条目都有自己的槽位：只有与条目类型匹配的那个被填充，其余为
-// null。帖子自己的文字在 desc；用新编辑器写的图文帖把它们放在 opus.summary；视频、
-// 专栏和直播间各自带一个标题。
-type dynamicContent struct {
-	Desc struct {
-		Text string `json:"text"`
-	} `json:"desc"`
-	Major struct {
-		Archive dynamicEntry `json:"archive"`
-		// Opus 是较新的图文条目，也是承载图文帖文字的那个。
-		Opus dynamicEntry `json:"opus"`
-		// Article 是专栏，Draw 是一组图片，Live 是直播卡片，Common 是转发帖的
-		// 提醒，PGC 是番剧。
-		Article dynamicEntry `json:"article"`
-		Draw    dynamicEntry `json:"draw"`
-		Live    dynamicEntry `json:"live"`
-		Common  dynamicEntry `json:"common"`
-		PGC     dynamicEntry `json:"pgc"`
-	} `json:"major"`
-}
-
-// dynamicEntry 是 major 的一个槽位。每种都带标题和摘要，少数还带自己的 bvid 或地址。
-type dynamicEntry struct {
-	BVID    string `json:"bvid"`
-	Title   string `json:"title"`
-	JumpURL string `json:"jump_url"`
-	Summary struct {
-		Text string `json:"text"`
-	} `json:"summary"`
-	Desc string `json:"desc"`
-}
-
-// preview 是行在 UP 名字下显示的文案：帖子有自己的文字就用它，否则用它指向内容的标题。
-//
-// 每个条目都必须有产出。用新编辑器写的图文帖只把文字放在 opus.summary，这正是过去
-// 让行显示成「发布了新动态」的原因；视频只有标题；转发帖有自己的文字，以及它所转发
-// 内容的提醒。
-func (c dynamicContent) preview() string {
-	if text := oneLine(c.Desc.Text); text != "" {
-		return text
-	}
-	entries := []dynamicEntry{c.Major.Opus, c.Major.Archive, c.Major.Article, c.Major.Draw, c.Major.Live, c.Major.PGC, c.Major.Common}
-	for _, entry := range entries {
-		if text := entry.preview(); text != "" {
-			return text
-		}
-	}
-	// 只有图片和表情：说明帖子是什么种类，而不是只说它是个帖子。
-	switch {
-	case c.Major.Live.JumpURL != "":
-		return "正在直播"
-	case c.Major.Archive.BVID != "":
-		return "发布了新视频"
-	case c.Major.Article.JumpURL != "":
-		return "发布了新专栏"
-	case c.Major.Opus.JumpURL != "" || c.Major.Draw.JumpURL != "":
-		return "发布了图片动态"
-	}
-	return ""
-}
-
-// preview 是单个条目自己的文案：先摘要文字，再标题，再描述，取最先有内容的。
-func (e dynamicEntry) preview() string {
-	if text := oneLine(e.Summary.Text); text != "" {
-		return text
-	}
-	if text := oneLine(e.Title); text != "" {
-		return text
-	}
-	return oneLine(e.Desc)
-}
-
-func decodeDynamic(uid int64, payload []byte) (domain.FollowedUpdate, error) {
-	items, err := decodeDynamics(uid, payload, 1)
-	if err != nil {
-		return domain.FollowedUpdate{}, err
-	}
-	return items[0], nil
-}
-
-func decodeDynamics(uid int64, payload []byte, count int) ([]domain.FollowedUpdate, error) {
-	var page dynamicPage
-	if err := json.Unmarshal(payload, &page); err != nil {
-		return nil, bad("dynamic is not an object", payload)
-	}
-	if page.Code != 0 {
-		return nil, badRejected("dynamic API", feedRejection(page.Code, page.Message), payload)
-	}
-	if len(page.Data.Items) == 0 {
-		// fetchFeed 已经重试过空应答，所以这个 UP 确实没有可显示的内容。调用方显示为
-		// 无动态的 UP 而非错误。
-		return nil, nil
-	}
-	// 置顶帖在计数之前丢弃，这样要两条就得到 UP 最近真正写过的两条，而不是几个月前的
-	// 置顶帖加一条真实帖子。
-	posts := make([]dynamicItem, 0, len(page.Data.Items))
-	for _, item := range page.Data.Items {
-		if item.pinned() {
-			continue
-		}
-		posts = append(posts, item)
-	}
-	if len(posts) == 0 {
-		// 时间线上全是置顶帖：依然没有新内容。
-		return nil, nil
-	}
-	if count < 1 {
-		count = 1
-	}
-	if count > len(posts) {
-		count = len(posts)
-	}
-	items := make([]domain.FollowedUpdate, 0, count)
-	for _, v := range posts[:count] {
-		a := v.Modules.Author
-		if int64(a.MID) != uid || strings.TrimSpace(a.Name) == "" || a.PubTS <= 0 || strings.TrimSpace(v.ID) == "" {
-			return nil, bad("dynamic has no valid author", payload)
-		}
-		content := v.Modules.Dynamic
-		summary := content.preview()
-		if summary == "" {
-			summary = "发布了新动态"
-		}
-		// 帖子指向什么，行就打开什么；时间线条目是兜底，不是默认。
-		url := "https://t.bilibili.com/" + v.ID
-		for _, jump := range []string{content.Major.Archive.JumpURL, content.Major.Opus.JumpURL, content.Major.Article.JumpURL, content.Major.Live.JumpURL} {
-			if jump = strings.TrimSpace(jump); jump != "" {
-				url = absoluteURL(jump)
-				break
-			}
-		}
-		if url == "https://t.bilibili.com/"+v.ID {
-			if bvid := strings.TrimSpace(content.Major.Archive.BVID); bvid != "" {
-				url = "https://www.bilibili.com/video/" + bvid
-			}
-		}
-		items = append(items, domain.FollowedUpdate{CreatorID: uid, CreatorName: strings.TrimSpace(a.Name), AvatarURL: strings.TrimSpace(a.Face), Kind: dynamicKind(v.Type, content), Summary: summary, URL: url, PublishedAt: time.Unix(int64(a.PubTS), 0).UTC()})
-	}
-	return items, nil
-}
-
-// dynamicKind 是行在 UP 名字旁佩戴的短标签。
-func dynamicKind(rawType string, content dynamicContent) string {
-	switch {
-	case strings.Contains(rawType, "AV") || content.Major.Archive.BVID != "":
-		return "视频"
-	case content.Major.Live.JumpURL != "":
-		return "直播"
-	case strings.Contains(rawType, "ARTICLE") || content.Major.Article.JumpURL != "":
-		return "专栏"
-	case content.Major.Opus.JumpURL != "" || content.Major.Draw.JumpURL != "":
-		return "图文"
-	case strings.Contains(rawType, "FORWARD"):
-		return "转发"
-	}
-	return "动态"
-}
-
-// absoluteURL 补全 feed 使用的协议相对地址。
-func absoluteURL(raw string) string {
-	if strings.HasPrefix(raw, "//") {
-		return "https:" + raw
-	}
-	return raw
-}
-
-// oneLine 把帖子文字折成浮动行和系统通知都显示的同一行。帖子常带换行和空行，否则会
-// 撑高行或破坏通知布局。
-//
-// 先去掉表情占位符。帖子可能整条都是它们——图文帖常常如此——而「[名字]」重复六次
-// 说明不了 UP 发了什么，所以剩下的内容为空就是告诉调用方回落到条目标题。
-func oneLine(text string) string {
-	return strings.Join(strings.Fields(stripEmotes(text)), " ")
-}
-
-// stripEmotes 删除 B 站方括号表情占位符，它们代表文字无法显示的图像。
-func stripEmotes(text string) string {
-	if !strings.Contains(text, "[") {
-		return text
-	}
-	var out strings.Builder
-	for {
-		open := strings.IndexByte(text, '[')
-		if open < 0 {
-			out.WriteString(text)
-			break
-		}
-		end := strings.IndexByte(text[open:], ']')
-		if end < 0 {
-			out.WriteString(text)
-			break
-		}
-		out.WriteString(text[:open])
-		text = text[open+end+1:]
-	}
-	return out.String()
-}
-
-// feedRejection 把 B 站的业务码变成卡片能展示的内容。码本身必须保留：-412 是拦截，
-// -352 是服务未接受的签名，对看错误的人必须能区分。
-func feedRejection(code int, message string) string {
-	switch code {
-	case -412:
-		return fmt.Sprintf("code %d (the request was blocked)", code)
-	case riskControlCode:
-		return fmt.Sprintf("code %d (the signature was not accepted)", code)
-	}
-	if message = strings.TrimSpace(message); message != "" && message != "0" {
-		return fmt.Sprintf("code %d: %s", code, message)
-	}
-	return fmt.Sprintf("code %d", code)
-}
-
-// rejected 点名上游自己的判定。B 站只在查询成功时回 code 0；其他都带原因，卡片展示它
-// 能省得读者去猜状态码。
-func rejected(what string, code int, message string) string {
-	if message = strings.TrimSpace(message); message != "" && message != "0" {
-		return fmt.Sprintf("%s returned code %d: %s", what, code, message)
-	}
-	return fmt.Sprintf("%s returned code %d", what, code)
-}
-
-func bad(reason string, payload []byte) error {
-	return &domain.BadResponseError{ProviderID: bilibili.ProviderID, Reason: reason, Snippet: domain.Snippet(payload)}
-}
-
-// badRejected 报告服务拒绝查询，并点名它给出的原因，而不是只给状态码。
-func badRejected(what, reason string, payload []byte) error {
-	return bad(what+" returned "+reason, payload)
-}
-
-// avatarURL 把 feed 报告的头像地址变成可抓取的地址。主机相对地址用 API 主机补全；
-// 绝对 http:// 地址改走 TLS，因为在会检查或改写流量的网络上应尽量避免明文 HTTP，
-// 而图床在两种协议下都能应答。
-func avatarURL(raw string) string {
-	raw = strings.TrimSpace(raw)
-	switch {
-	case raw == "":
-		return ""
-	case strings.HasPrefix(raw, "//"):
-		return "https:" + raw
-	case strings.HasPrefix(raw, "/"):
-		return apiBaseURL + raw
-	case strings.HasPrefix(raw, "http://"):
-		return "https://" + strings.TrimPrefix(raw, "http://")
-	}
-	return raw
-}
-
-// refreshAvatars 为每个 UP 抓一次头像。抓不到或不是图片的头像不算刷新失败：该行
-// 回落到它的标记，下次刷新再试。
-func (s *Service) refreshAvatars(ctx context.Context, items []domain.FollowedUpdate) {
-	wanted := make(map[int64]string)
-	for _, item := range items {
-		if item.AvatarURL == "" {
-			continue
-		}
-		if _, seen := wanted[item.CreatorID]; !seen {
-			wanted[item.CreatorID] = item.AvatarURL
-		}
-	}
+func (s *Service) refreshAvatarMap(ctx context.Context, wanted map[int64]string) {
 	for uid, endpoint := range wanted {
+		endpoint = strings.TrimSpace(endpoint)
+		if endpoint == "" {
+			continue
+		}
 		s.mu.RLock()
-		_, loaded := s.covers[uid]
+		loaded := len(s.covers[uid]) > 0 && (s.coverURLs[uid] == "" || s.coverURLs[uid] == endpoint)
 		s.mu.RUnlock()
 		if loaded {
 			continue
 		}
-		result, err := s.client.GetBytes(ctx, avatarURL(endpoint), browserHeaders())
+		payload, err := s.api.FetchAvatar(ctx, endpoint)
 		if err != nil {
 			continue
 		}
-		if _, _, err := image.DecodeConfig(bytes.NewReader(result.Payload)); err != nil {
+		if _, _, err := image.DecodeConfig(bytes.NewReader(payload)); err != nil {
 			continue
 		}
 		s.mu.Lock()
-		s.covers[uid] = append([]byte(nil), result.Payload...)
+		s.covers[uid] = payload
+		s.coverURLs[uid] = endpoint
 		s.mu.Unlock()
+	}
+}
+
+func toDomainCreator(p bilibiliclient.CreatorProfile) domain.FollowedCreator {
+	return domain.FollowedCreator{
+		ID:        p.UID,
+		Name:      strings.TrimSpace(p.Name),
+		AvatarURL: strings.TrimSpace(p.AvatarURL),
+	}
+}
+
+func toDomainLiveUpdate(s bilibiliclient.LiveRoomStatus, now time.Time) domain.FollowedUpdate {
+	summary := strings.TrimSpace(s.Title)
+	if summary == "" {
+		summary = "正在直播"
+	}
+	published := s.StartedAt
+	if published.IsZero() {
+		published = now.UTC()
+	}
+	return domain.FollowedUpdate{
+		CreatorID:    s.Profile.UID,
+		CreatorName:  s.Profile.Name,
+		AvatarURL:    s.Profile.AvatarURL,
+		Kind:         "直播中",
+		Summary:      summary,
+		URL:          s.URL,
+		PublishedAt:  published.UTC(),
+		Live:         true,
+		LiveRoomID:   s.RoomID,
+		LiveTitle:    strings.TrimSpace(s.Title),
+		LiveAudience: fmt.Sprint(s.Online),
+	}
+}
+
+func toDomainDynamicUpdate(p bilibiliclient.DynamicPost) domain.FollowedUpdate {
+	return domain.FollowedUpdate{
+		CreatorID:   p.Author.UID,
+		CreatorName: p.Author.Name,
+		AvatarURL:   p.Author.AvatarURL,
+		Kind:        p.Kind,
+		Summary:     p.Summary,
+		URL:         p.URL,
+		PublishedAt: p.PublishedAt.UTC(),
+	}
+}
+
+func translateClientError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var badErr *bilibiliclient.BadResponseError
+	if errors.As(err, &badErr) {
+		return &domain.BadResponseError{
+			ProviderID: contract.ProviderID,
+			Endpoint:   badErr.Endpoint,
+			HTTPStatus: badErr.StatusCode,
+			Reason:     badErr.Reason,
+			Snippet:    badErr.Snippet,
+		}
+	}
+	switch {
+	case errors.Is(err, bilibiliclient.ErrUnauthorized):
+		return fmt.Errorf("%w: %v", domain.ErrProviderUnauthorized, err)
+	case errors.Is(err, bilibiliclient.ErrRateLimited):
+		return fmt.Errorf("%w: %v", domain.ErrProviderRateLimited, err)
+	case errors.Is(err, bilibiliclient.ErrTimeout):
+		return fmt.Errorf("%w: %v", domain.ErrProviderTimeout, err)
+	case errors.Is(err, bilibiliclient.ErrUnavailable):
+		return fmt.Errorf("%w: %v", domain.ErrProviderUnavailable, err)
+	case errors.Is(err, bilibiliclient.ErrBadResponse):
+		return &domain.BadResponseError{ProviderID: contract.ProviderID, Reason: err.Error()}
+	case errors.Is(err, bilibiliclient.ErrInvalidArgument):
+		return fmt.Errorf("%w: %v", domain.ErrInvalidArgument, err)
+	default:
+		return err
 	}
 }

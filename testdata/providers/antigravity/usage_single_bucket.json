@@ -1,0 +1,21 @@
+{
+  "status": "SUCCESS",
+  "num_turns": 0,
+  "command": {
+    "name": "usage",
+    "data": {
+      "groups": [
+        {
+          "name": "Gemini models",
+          "buckets": [
+            {
+              "name": "daily",
+              "remaining_fraction": 1.0,
+              "disabled": false
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

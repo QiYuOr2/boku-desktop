@@ -114,7 +114,15 @@ func (s *Service) Configure(ctx context.Context, enabled bool, username string, 
 }
 func (s *Service) SetSettings(ctx context.Context, settings Settings) error {
 	s.mu.Lock()
+	prevUser := s.section.Settings().Username
 	s.section.Set(settings)
+	nextUser := s.section.Settings().Username
+	if prevUser != nextUser {
+		s.releases = nil
+		s.fetchedAt = time.Time{}
+		s.err = nil
+		s.covers = make(map[int64][]byte)
+	}
 	s.mu.Unlock()
 	if s.store != nil {
 		return s.store.Update(ctx, sectionName, func() error { return nil })
@@ -126,11 +134,20 @@ func (s *Service) View() (items []domain.EpisodeRelease, fetchedAt time.Time, lo
 	defer s.mu.RUnlock()
 	return append([]domain.EpisodeRelease(nil), s.releases...), s.fetchedAt, s.loading, s.err
 }
+
+// NeedsRefresh 确保每个上海日历日仅自动刷新一次；当日已成功拉取（含从今日缓存恢复）后
+// 不再自动重复请求，即使后续手动刷新失败也保留今日数据并交给用户手动触发。
 func (s *Service) NeedsRefresh() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	settings := s.section.Settings()
-	return settings.Enabled && settings.Username != "" && (s.fetchedAt.IsZero() || s.now().Sub(s.fetchedAt) >= time.Duration(settings.RefreshMinutes)*time.Minute || s.err != nil) && !s.loading
+	if !settings.Enabled || settings.Username == "" || s.loading {
+		return false
+	}
+	if s.fetchedAt.IsZero() {
+		return true
+	}
+	return s.fetchedAt.In(shanghai()).Format(time.DateOnly) != s.today()
 }
 func (s *Service) RefreshIfNeeded(ctx context.Context) error {
 	if !s.NeedsRefresh() {

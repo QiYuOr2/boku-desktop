@@ -5,20 +5,15 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+
+	"boku/pkg/bilibiliclient"
 )
 
 func (s *ViewModel) status(text string) { s.host.Status(text); s.host.Refresh() }
 
 func (s *ViewModel) addBilibiliUID(enabled bool) {
-	raw := strings.TrimSpace(s.bilibiliUIDInput)
-	for _, prefix := range []string{"https://", "http://"} {
-		raw = strings.TrimPrefix(raw, prefix)
-	}
-	raw = strings.TrimPrefix(raw, "space.bilibili.com/")
-	raw = strings.SplitN(strings.SplitN(raw, "?", 2)[0], "#", 2)[0]
-	raw = strings.TrimSuffix(raw, "/")
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id <= 0 {
+	id, err := bilibiliclient.ParseUID(s.bilibiliUIDInput)
+	if err != nil {
 		s.status("B站设置未保存：请输入有效 UID 或空间链接。")
 		return
 	}
@@ -58,8 +53,13 @@ func (s *ViewModel) saveBilibili(enabled bool, ids []int64) {
 	ids = append([]int64(nil), ids...)
 	go func() {
 		err := service.Configure(context.Background(), enabled, ids, minutes, dynamics, live, dynamic)
-		if err == nil && enabled && len(ids) > 0 {
-			err = service.RefreshIfNeeded(context.Background())
+		if err == nil && len(ids) > 0 {
+			if enabled {
+				err = service.RefreshIfNeeded(context.Background())
+			} else {
+				// 悬浮窗关闭时仅补全尚未缓存过名片的新增 UID，不重复请求已有缓存。
+				_ = service.EnsureProfiles(context.Background(), ids)
+			}
 		}
 		host.OnMain(func() {
 			if err != nil {

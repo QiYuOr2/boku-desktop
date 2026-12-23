@@ -35,36 +35,63 @@ func (s *State) Block(c *ui.Context, panelID string, dark bool) {
 	s.dark = dark
 	c.Key(panelID)
 	presentation.QuickBlock(c, func() {
-		s.panelBody(c, s.panelService.View(panelID), false)
+		s.panelBody(c, s.panelService.View(panelID), false, 0)
 	})
 }
 
-// Content 只绘制面板内部内容（不含 QuickBlock 外框），供主窗口看板在 Bento 卡片内复用：
-// 数值类面板（如 DeepSeek）在主窗口直接展开明细，不再折叠；额度类面板均匀舒展进度条。
+// Content 只绘制面板内部内容（不含 QuickBlock 外框），供主窗口看板在 Bento 卡片内复用。
 func (s *State) Content(c *ui.Context, panelID string, dark bool) {
+	s.ContentSized(c, panelID, dark, 0)
+}
+
+// ContentSized 按看板卡片当前高度自适应调整多窗口额度卡片的排版密度（2 行紧凑不裁剪，3+ 行均匀舒展）。
+func (s *State) ContentSized(c *ui.Context, panelID string, dark bool, cardHeight float32) {
 	s.dark = dark
 	c.Key("content-" + panelID)
-	s.panelBody(c, s.panelService.View(panelID), true)
+	s.panelBody(c, s.panelService.View(panelID), true, cardHeight)
 }
 
 func (s *State) panelBlock(c *ui.Context, view panel.View) {
 	presentation.QuickBlock(c, func() {
-		s.panelBody(c, view, false)
+		s.panelBody(c, view, false, 0)
 	})
 }
 
-func (s *State) panelBody(c *ui.Context, view panel.View, expanded bool) {
+func (s *State) panelBody(c *ui.Context, view panel.View, expanded bool, cardHeight float32) {
 	if !expanded {
 		s.flyoutPanelBody(c, view)
 		return
 	}
-	ui.Column(c).FillWidth().Gap(float32(12)).Children(func() {
+	activeWindows := countActiveWindows(view)
+	compactMulti := IsQuota(view) && activeWindows >= 3 && cardHeight > 0 && cardHeight <= 165
+	tallMulti := IsQuota(view) && activeWindows >= 3 && cardHeight > 165
+
+	outerGap := float32(presentation.Space2)
+	if compactMulti {
+		outerGap = float32(presentation.Space1)
+	} else if tallMulti {
+		outerGap = float32(presentation.Space3)
+	}
+
+	ui.Column(c).Fill().Gap(outerGap).Children(func() {
 		s.panelHead(c, view, true)
-		if IsQuota(view) {
-			s.quotaBody(c, view, true)
-			return
+		body := ui.Column(c).FillWidth().Grow(1)
+		if tallMulti {
+			body = body.Padding(float32(4), 0, float32(2), 0)
+		} else {
+			body = body.Justify(ui.Center)
 		}
-		s.cardNumbers(c, view, true)
+		body.Children(func() {
+			if IsQuota(view) {
+				s.quotaBody(c, view, true, cardHeight)
+				return
+			}
+			if IsEnergy(view) {
+				s.energyBody(c, view)
+				return
+			}
+			s.cardNumbers(c, view, true)
+		})
 	})
 }
 
@@ -73,16 +100,25 @@ func (s *State) panelBody(c *ui.Context, view panel.View, expanded bool) {
 func (s *State) panelHead(c *ui.Context, view panel.View, expanded bool) {
 	ui.Column(c).FillWidth().Gap(float32(2)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-				presentation.QuickTile(c, s.providerMark(view.Panel.ProviderID))
-				ui.Text(c, shortPanelTitle(view.Panel)).
+			ui.Row(c).AlignItems(ui.Center).Gap(float32(7)).Children(func() {
+				mark := s.providerMark(view.Panel.ProviderID)
+				if mark.SVG != nil {
+					ui.Box(c).Size(float32(22), float32(22)).Radius(float32(4)).
+						Background(presentation.ColorField).
+						Border(1, presentation.ColorBorder).
+						Center().Shrink(0).
+						Children(func() {
+							ui.Icon(c, mark.SVG).Size(float32(13), float32(13)).TextColor(presentation.ColorText)
+						})
+				}
+				ui.Text(c, s.shortPanelTitle(view.Panel)).
 					FontSize(presentation.SizeQuickName).
 					FontWeight(600).
 					TextColor(presentation.PanelInk).
 					SingleLine()
 				if IsQuota(view) {
 					if plan := Account(view); plan != "" {
-						presentation.KindBadge(c, presentation.ColorMuted, presentation.ColorTextMuted, plan)
+						presentation.IndexTag(c, plan)
 					}
 				}
 			})
@@ -127,35 +163,10 @@ var (
 // 以及该区块内进度条的颜色。图形用应用自带资源，瓦片用 provider 自己的品牌色。
 // 没有资源的 provider 使用应用的中性仪表占位图。
 func (s *State) providerMark(providerID string) presentation.PanelMark {
-	switch providerID {
-	case "deepseek":
-		bar := deepseekBlue
-		if s.dark {
-			bar = deepseekBar
-		}
-		return presentation.PanelMark{SVG: s.deepseekMark, Tile: deepseekBlue, Ink: presentation.ColorOnMark, Bar: bar}
-	case "codex":
-		// 单色瓦片随主题反转；进度条画在页面上，保留各自对比度合适的墨色。
-		bar := codexBlack
-		if s.dark {
-			bar = presentation.ColorTextSoft
-		}
-		return presentation.PanelMark{SVG: s.codexMark, Tile: presentation.CodexTile, Ink: presentation.CodexInk, Bar: bar, Scale: 4.0 / 3.0}
-	case "grok":
-		bar := codexBlack
-		if s.dark {
-			bar = presentation.ColorTextSoft
-		}
-		return presentation.PanelMark{SVG: s.grokMark, Tile: presentation.CodexTile, Ink: presentation.CodexInk, Bar: bar}
-	case "github_actions":
-		bar := codexBlack
-		if s.dark {
-			bar = presentation.ColorTextSoft
-		}
-		return presentation.PanelMark{SVG: s.githubMark, Tile: presentation.CodexTile, Ink: presentation.CodexInk, Bar: bar}
-	default:
-		return presentation.PanelMark{SVG: s.gaugeMark, Tile: presentation.ColorMuted, Ink: presentation.ColorTextMuted, Bar: presentation.ColorTextMuted}
+	if meta, ok := s.meta[providerID]; ok && meta.Mark.SVG != nil {
+		return meta.Mark
 	}
+	return presentation.PanelMark{SVG: s.gaugeMark, Tile: presentation.ColorMuted, Ink: presentation.ColorTextMuted, Bar: presentation.ColorTextMuted}
 }
 
 func actionRow(c *ui.Context, label string, run func()) {
@@ -172,15 +183,23 @@ func actionRow(c *ui.Context, label string, run func()) {
 func freshness(c *ui.Context, view panel.View) {
 	switch {
 	case view.HasSnapshot && view.Stale:
-		ui.Text(c, "旧数据 · "+Clock(view.FetchedAt)).
-			FontSize(presentation.SizeQuickFine).
-			TextColor(presentation.ColorWarning).
-			SingleLine()
+		ui.Row(c).AlignItems(ui.Center).Gap(float32(5)).Shrink(0).Children(func() {
+			presentation.InstrumentDot(c, presentation.ColorWarning)
+			ui.Text(c, Clock(view.FetchedAt)).
+				FontSize(float32(10.5)).
+				Font(presentation.MonoFontFamily).
+				TextColor(presentation.ColorWarning).
+				SingleLine()
+		})
 	case view.HasSnapshot:
-		ui.Text(c, Clock(view.FetchedAt)).
-			FontSize(presentation.SizeQuickFine).
-			TextColor(presentation.PanelFaint).
-			SingleLine()
+		ui.Row(c).AlignItems(ui.Center).Gap(float32(5)).Shrink(0).Children(func() {
+			presentation.InstrumentDot(c, presentation.ColorSuccess)
+			ui.Text(c, Clock(view.FetchedAt)).
+				FontSize(float32(10.5)).
+				Font(presentation.MonoFontFamily).
+				TextColor(presentation.PanelFaint).
+				SingleLine()
+		})
 	}
 }
 

@@ -211,40 +211,74 @@ func CardNote(c *ui.Context, text string) {
 	ui.Text(c, text).FontSize(SizeQuickFine).TextColor(PanelFaint).SingleLine()
 }
 
-// BarHeight 是比例条的高度：视觉稿 .track.h5 对应的 5px 精密细条。
-const BarHeight = 5.0
+// BarHeight 是精密硬件刻度进度条的高度：8px 分段机械仪表尺。
+const BarHeight = 8.0
 
-// ProgressBar 绘制一个比例：给定的整个空间作为轨道，其中已填充的部分，以及它所代表的
-// 数字在轨道右端上方。
-//
-// 填充是直接绘制的而非布局的：它是轨道最终宽度的比例，只有绘制时才知道那个宽度——
-// 若用之前一帧的宽度布局填充，会显示上一帧答案的份额。对辅助技术而言，它由名称、
-// 范围与值构成。
-//
-// 颜色是块自己的，填充与数字相同：一条 bar 属于它所在的块，其上方的数字也是同一个
-// 颜色——因此是一种颜色而非两种。它画在内容自身底面上，所以颜色必须在那里可读：
-// 颜色是磁贴自身白色的 bar 会变成没有数字的 bar。
-//
-// 它没有的份额——没有剩余、尚未读取——画出空轨道。空轨道不是“0%”：由调用方
-// 用文字说明是哪一种。
+// ProgressBar 绘制 Teenage Engineering / Braun 风格的分段刻度仪表条：
+// 以 4px 宽、2px 间距的离散刻度块呈现进度，比扁平圆角进度条更具精密仪器质感。
 func ProgressBar(c *ui.Context, percent int64, fill ui.Color, label, name string) {
+	ProgressBarSized(c, percent, fill, float32(BarHeight), label, name)
+}
+
+// ProgressBarSized 绘制指定高度的分段机械刻度条，供多窗口紧凑卡片自适应收紧高度。
+func ProgressBarSized(c *ui.Context, percent int64, fill ui.Color, height float32, label, name string) {
+	if height <= 0 {
+		height = float32(BarHeight)
+	}
 	ui.Column(c).FillWidth().Gap(float32(4)).AlignItems(ui.End).Children(func() {
 		ui.Box(c).FillWidth().
-			Height(float32(BarHeight)).
-			Radius(999).
-			Background(ColorTrack).
+			Height(height).
 			Role(ui.RoleMeter).
 			Range(0, 100, float64(percent)).
 			Label(name).
 			Draw(func(p *ui.Painter, r ui.Rect) {
-				share := percent
-				switch {
-				case share <= 0:
-					return
-				case share > 100:
-					share = 100
-				}
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(share) / 100, H: r.H}, fill, 999)
+				drawSegmentedMeter(p, r, percent, fill, ColorTrack)
 			})
 	})
+}
+
+// SegmentedRatioBar 绘制双色分段比例仪（用于 DeepSeek 充值/赠金比例拆分）。
+func SegmentedRatioBar(c *ui.Context, primaryPercent int64, primaryColor, secondaryColor ui.Color, name string) {
+	ui.Box(c).FillWidth().
+		Height(float32(BarHeight)).
+		Role(ui.RoleMeter).
+		Range(0, 100, float64(primaryPercent)).
+		Label(name).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			drawSegmentedMeter(p, r, primaryPercent, primaryColor, secondaryColor)
+		})
+}
+
+func drawSegmentedMeter(p *ui.Painter, r ui.Rect, percent int64, active, inactive ui.Color) {
+	if r.W <= 0 || r.H <= 0 {
+		return
+	}
+	share := percent
+	if share < 0 {
+		share = 0
+	}
+	if share > 100 {
+		share = 100
+	}
+	const (
+		stepW float32 = 6 // 4px 刻度块 + 2px 缝隙
+		gapW  float32 = 2
+	)
+	count := int((r.W + gapW) / stepW)
+	if count < 8 {
+		count = 8
+	}
+	segW := (r.W - float32(count-1)*gapW) / float32(count)
+	lit := int((float64(count)*float64(share) + 50) / 100)
+	if share > 0 && lit == 0 {
+		lit = 1
+	}
+	for i := 0; i < count; i++ {
+		col := inactive
+		if i < lit {
+			col = active
+		}
+		x := r.X + float32(i)*(segW+gapW)
+		p.Fill(ui.Rect{X: x, Y: r.Y, W: segW, H: r.H}, col, 1.5)
+	}
 }

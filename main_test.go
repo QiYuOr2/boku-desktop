@@ -14,10 +14,12 @@ import (
 	"boku/internal/credential"
 	"boku/internal/domain"
 	"boku/internal/logging"
+	panelantigravity "boku/internal/panel/antigravity"
 	panelcodex "boku/internal/panel/codex"
 	paneldeepseek "boku/internal/panel/deepseek"
 	panelgithubactions "boku/internal/panel/githubactions"
 	panelgrok "boku/internal/panel/grok"
+	panelsmartenergy "boku/internal/panel/smartenergy"
 	"boku/internal/preferences"
 	"boku/internal/translate"
 )
@@ -29,7 +31,7 @@ func TestServicesLoadAndPersistQuickWindowLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	layout := preferences.NewQuickWindowLayout()
-	_, _, _, _, _, _, _, appearance, prefs, recorder, _, diarySvc, _, err := services(userData, "test", layout)
+	_, _, _, _, _, _, _, appearance, prefs, recorder, _, _, diarySvc, _, err := services(userData, "test", layout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +51,7 @@ func TestServicesLoadAndPersistQuickWindowLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	reloaded := preferences.NewQuickWindowLayout()
-	_, _, _, _, _, _, _, _, _, again, _, diaryAgain, _, err := services(userData, "test", reloaded)
+	_, _, _, _, _, _, _, _, _, again, _, _, diaryAgain, _, err := services(userData, "test", reloaded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +74,7 @@ func TestServicesLoadAndPersistQuickWindowLayout(t *testing.T) {
 func TestServicesLoadAndPersistDashboardLayout(t *testing.T) {
 	userData := t.TempDir()
 	dash := preferences.NewDashboardLayout()
-	_, _, _, _, _, _, _, _, prefs, recorder, _, diarySvc, _, err := services(userData, "test", dash)
+	_, _, _, _, _, _, _, _, prefs, recorder, _, _, diarySvc, _, err := services(userData, "test", dash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +90,7 @@ func TestServicesLoadAndPersistDashboardLayout(t *testing.T) {
 	}
 
 	reloaded := preferences.NewDashboardLayout()
-	_, _, _, _, _, _, _, _, _, again, _, diaryAgain, _, err := services(userData, "test", reloaded)
+	_, _, _, _, _, _, _, _, _, again, _, _, diaryAgain, _, err := services(userData, "test", reloaded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +111,7 @@ func TestServicesLoadAndPersistDashboardLayout(t *testing.T) {
 // 装配是 Provider 与 Adapter、面板与 Provider 唯一可能配错的地方；这属于启动错误，无需窗口即可检查。
 func TestServicesAssembleThePanels(t *testing.T) {
 	userData := t.TempDir()
-	panels, anime, bilibili, secrets, clip, translation, _, appearance, prefs, recorder, _, diarySvc, _, err := services(userData, "0.1.0")
+	panels, anime, bilibili, secrets, clip, translation, _, appearance, prefs, recorder, playtimeSync, _, diarySvc, _, err := services(userData, "0.1.0")
 	if err != nil {
 		t.Fatalf("services failed: %v", err)
 	}
@@ -117,7 +119,7 @@ func TestServicesAssembleThePanels(t *testing.T) {
 	if diarySvc != nil {
 		t.Cleanup(func() { _ = diarySvc.Close() })
 	}
-	if panels == nil || anime == nil || bilibili == nil || secrets == nil || clip == nil || translation == nil || diarySvc == nil {
+	if panels == nil || anime == nil || bilibili == nil || secrets == nil || clip == nil || translation == nil || diarySvc == nil || playtimeSync == nil {
 		t.Fatal("services returned no services")
 	}
 	// 外观是同一设置文件的一个 section，经 store 注册；它的修改必须是 store 能接受并写入的。
@@ -145,8 +147,8 @@ func TestServicesAssembleThePanels(t *testing.T) {
 	}
 
 	listed := panels.List()
-	if len(listed) != 4 {
-		t.Fatalf("the application has %d panels, want DeepSeek, Codex, Grok and GitHub Actions: %+v", len(listed), listed)
+	if len(listed) != 6 {
+		t.Fatalf("the application has %d panels, want DeepSeek, Codex, Antigravity, Grok, GitHub Actions and SmartEnergy: %+v", len(listed), listed)
 	}
 	if listed[0].ProviderID != contractdeepseek.ProviderID {
 		t.Errorf("the first panel's provider = %q, want %q", listed[0].ProviderID, contractdeepseek.ProviderID)
@@ -154,11 +156,17 @@ func TestServicesAssembleThePanels(t *testing.T) {
 	if listed[1].ProviderID != panelcodex.ProviderID {
 		t.Errorf("the second panel's provider = %q, want %q", listed[1].ProviderID, panelcodex.ProviderID)
 	}
-	if listed[2].ProviderID != panelgrok.ProviderID {
-		t.Errorf("the third panel's provider = %q, want %q", listed[2].ProviderID, panelgrok.ProviderID)
+	if listed[2].ProviderID != panelantigravity.ProviderID {
+		t.Errorf("the third panel's provider = %q, want %q", listed[2].ProviderID, panelantigravity.ProviderID)
 	}
-	if listed[3].ProviderID != panelgithubactions.ProviderID {
-		t.Errorf("the fourth panel's provider = %q, want %q", listed[3].ProviderID, panelgithubactions.ProviderID)
+	if listed[3].ProviderID != panelgrok.ProviderID {
+		t.Errorf("the fourth panel's provider = %q, want %q", listed[3].ProviderID, panelgrok.ProviderID)
+	}
+	if listed[4].ProviderID != panelgithubactions.ProviderID {
+		t.Errorf("the fifth panel's provider = %q, want %q", listed[4].ProviderID, panelgithubactions.ProviderID)
+	}
+	if listed[5].ProviderID != panelsmartenergy.ProviderID {
+		t.Errorf("the sixth panel's provider = %q, want %q", listed[5].ProviderID, panelsmartenergy.ProviderID)
 	}
 
 	descriptor, err := panels.Descriptor(contractdeepseek.ProviderID)
@@ -326,7 +334,7 @@ func TestRecordPanicsWritesItDownAndRaisesItAgain(t *testing.T) {
 
 // 装配处也是翻译器注册、并与 descriptor 所指的凭据和设置配对的地方：翻译器缺设置存储、或读不到自己的设置，都是应在此发现的启动错误。
 func TestServicesAssembleTheTranslators(t *testing.T) {
-	_, _, _, _, _, translation, own, _, _, recorder, _, diarySvc, _, err := services(t.TempDir(), "0.1.0")
+	_, _, _, _, _, translation, own, _, _, recorder, _, _, diarySvc, _, err := services(t.TempDir(), "0.1.0")
 	if err != nil {
 		t.Fatalf("services failed: %v", err)
 	}

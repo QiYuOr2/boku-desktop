@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,16 +24,16 @@ func (s *State) QuickView(c *ui.Context, design presentation.ClipboardDesign) {
 		return
 	}
 
-	ui.Row(c).FillWidth().
+	presentation.CardSurface(ui.Row(c).FillWidth().
 		Padding(float32(9), float32(10), float32(9), float32(12)).
 		Radius(presentation.RadiusCard).
 		Border(1, presentation.ColorBorder).
 		Background(presentation.ColorSurface).
 		AlignItems(ui.Center).
-		Gap(float32(8)).
+		Gap(float32(8))).
 		Children(func() {
-			s.design.QuickTile(c, s.design.Mark, presentation.ColorMuted, presentation.ColorTextMuted)
-			ui.Text(c, content.Display).FontSize(float32(11.5)).Font("monospace").TextColor(s.design.PanelBody).SingleLine().Grow(1).MinWidth(0)
+			s.design.QuickTile(c, s.design.Mark, presentation.ColorField, presentation.ColorText)
+			ui.Text(c, content.Display).FontSize(float32(11.5)).Font(presentation.MonoFontFamily).TextColor(s.design.PanelBody).SingleLine().Grow(1).MinWidth(0)
 			btn := ui.ButtonBase(c).Label("历史").
 				Padding(float32(2), float32(8)).
 				Radius(float32(6)).
@@ -216,70 +217,312 @@ const (
 	masonryMaxTextLines = 6
 )
 
-// PageView 是可嵌入主窗口「工具」页的剪贴板历史视图（不调用 c.Root()）：
-// 顶栏已标明当前工具为「剪贴板历史」，正文不再重复嵌套标题与冗余提示文案；
-// 宽画布下采用多列瀑布流单层卡片并直接预览剪贴板图片，窄画布自动收窄为 2 列 / 1 列。
+// PageView 是可嵌入主窗口「工具」页的剪贴板历史视图：
+// 采用桌面原生 Master-Detail 左右分栏（左 336px 列表 + 右完整内容预览与一键复制面板）。
 func (s *State) PageView(c *ui.Context, design presentation.ClipboardDesign) {
 	s.design = design
-	ui.Scroll(c).Fill().Background(presentation.ColorCanvas).Children(func() {
-		ui.Row(c).
-			FillWidth().
-			Justify(ui.Center).
-			Padding(float32(16), presentation.PageEdge, float32(32), presentation.PageEdge).
+	if err := s.clipboardHistoryError(); err != nil {
+		presentation.PageShell(c, 720, func() {
+			presentation.SurfaceCard(c, func() {
+				s.design.Notice(c, true, "读不到上次的历史："+s.design.FriendlyError(err))
+				s.design.Notice(c, false, "新复制的仍然会记下来。")
+			})
+		})
+		return
+	}
+
+	entries := s.clipboardHistory()
+	s.pruneImageCache(entries)
+	if len(entries) == 0 {
+		ui.Column(c).Fill().Background(presentation.ColorCanvas).Center().Children(func() {
+			presentation.EmptyState(c, "还没有剪贴板记录", "复制一段内容后再回来查看。", nil)
+		})
+		return
+	}
+
+	selected := entries[0]
+	found := false
+	for _, e := range entries {
+		if e.ID == s.selectedID {
+			selected = e
+			found = true
+			break
+		}
+	}
+	if !found {
+		s.selectedID = selected.ID
+	}
+
+	var preview *clipPreviewImage
+	if selected.Kind == domain.ClipKindImage && selected.ImageRef != "" {
+		preview = s.previewImage(selected.ImageRef)
+	}
+
+	ui.Row(c).Fill().Background(presentation.ColorCanvas).Children(func() {
+		// 左侧 336px 可滚动历史列表。
+		ui.Column(c).
+			Width(float32(336)).
+			FillHeight().
+			Shrink(0).
+			Background(presentation.ColorSidebar).
+			BorderWidth(0, 1, 0, 0).
+			BorderColor(presentation.ColorBorder).
 			Children(func() {
-				c.Key("clip-masonry-shell")
-				shell := ui.Column(c).FillWidth().MaxWidth(masonryMaxWidth).Gap(float32(12))
-				if bounds := shell.Bounds(); bounds.W > 200 {
-					s.masonryWidth = bounds.W
-				}
-				shell.Children(func() {
-					if err := s.clipboardHistoryError(); err != nil {
-						presentation.SurfaceCard(c, func() {
-							s.design.Notice(c, true, "读不到上次的历史："+s.design.FriendlyError(err))
-							s.design.Notice(c, false, "新复制的仍然会记下来。")
-						})
-						return
-					}
-
-					entries := s.clipboardHistory()
-					s.pruneImageCache(entries)
-					if len(entries) == 0 {
-						presentation.SurfaceCard(c, func() {
-							presentation.EmptyState(c, "还没有剪贴板记录", "复制一段内容后再回来查看。", nil)
-						})
-						return
-					}
-
-					width := s.masonryWidth
-					if width <= 200 {
-						width = masonryDefaultWidth
-					}
-					cols := masonryColumns(width)
-					colWidth := (width - float32(cols-1)*masonryGap) / float32(cols)
-
-					previews := make(map[string]*clipPreviewImage, len(entries))
-					for _, entry := range entries {
-						if entry.Kind == domain.ClipKindImage && entry.ImageRef != "" {
-							previews[entry.ImageRef] = s.previewImage(entry.ImageRef)
-						}
-					}
-
-					buckets := distributeMasonry(entries, cols, func(entry domain.ClipboardEntry) float32 {
-						return estimateMasonryCardHeight(entry, previews[entry.ImageRef], colWidth)
-					})
-
-					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(masonryGap).Children(func() {
-						for colIdx, colEntries := range buckets {
-							c.Key(fmt.Sprintf("clip-masonry-col-%d", colIdx))
-							ui.Column(c).Grow(1).MinWidth(0).Gap(masonryGap).Children(func() {
-								for _, entry := range colEntries {
-									s.masonryCard(c, entry, previews[entry.ImageRef], colWidth)
-								}
-							})
+				ui.Scroll(c).Fill().Children(func() {
+					ui.Column(c).FillWidth().Padding(float32(10)).Gap(float32(6)).Children(func() {
+						for _, entry := range entries {
+							s.masterListRow(c, entry, entry.ID == selected.ID)
 						}
 					})
 				})
 			})
+
+		// 右侧完整内容预览与复制面板。
+		ui.Column(c).
+			FillHeight().
+			Grow(1).
+			MinWidth(0).
+			Background(presentation.ColorCanvas).
+			Padding(float32(18), float32(22)).
+			Children(func() {
+				s.detailPreviewPane(c, selected, preview)
+			})
+	})
+}
+
+func (s *State) masterListRow(c *ui.Context, entry domain.ClipboardEntry, selected bool) {
+	c.Key("clip-master-" + entry.ID)
+	_, _, mark := s.kindTint(entry)
+	justCopied := entry.ID == s.copiedEntry
+
+	btn := ui.ButtonBase(c).
+		Label(entry.Line()).
+		FillWidth().
+		Padding(float32(10), float32(12)).
+		Radius(presentation.RadiusPanel).
+		Transition(presentation.HoverTransition).
+		Cursor(ui.CursorPointer)
+	switch {
+	case selected:
+		btn = presentation.ControlElevation(btn.Background(presentation.ColorSurface).Border(1, presentation.ColorBorder))
+	case btn.Pressed():
+		btn = btn.Background(presentation.ColorActive)
+	case btn.Hovered() || btn.Focused():
+		btn = btn.Background(presentation.ColorHover)
+	default:
+		btn = btn.Background(ui.Transparent)
+	}
+
+	btn.Children(func() {
+		ui.Column(c).FillWidth().Gap(float32(6)).Children(func() {
+			lineText := entry.Line()
+			if entry.Kind == domain.ClipKindImage {
+				lineText = "剪贴板图片"
+				if entry.ImageBytes > 0 {
+					lineText = "图片 · " + ByteSize(entry.ImageBytes)
+				}
+			}
+			txt := ui.Text(c, lineText).
+				FillWidth().
+				FontSize(float32(12.5)).
+				LineHeight(1.45).
+				MaxLines(2).
+				TextColor(presentation.ColorText)
+			if entry.Kind == domain.ClipKindCode || entry.Kind == domain.ClipKindJSON || entry.Kind == domain.ClipKindURL {
+				txt.Font(presentation.MonoFontFamily).FontSize(float32(11.5))
+			}
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+				if mark != nil {
+					ui.Icon(c, mark).Size(float32(12), float32(12)).Shrink(0).TextColor(presentation.ColorTextFaint)
+				}
+				kindText := clipCardMetaLabel(entry)
+				if kindText == "" {
+					kindText = "文本"
+				}
+				ui.Text(c, kindText).
+					FontSize(float32(10.5)).
+					FontWeight(500).
+					TextColor(presentation.ColorTextMuted).
+					SingleLine()
+				ui.Spacer(c)
+				if justCopied {
+					ui.Text(c, "已复制").
+						FontSize(float32(10.5)).
+						FontWeight(600).
+						TextColor(presentation.ColorBrand).
+						SingleLine()
+				} else {
+					ui.Text(c, copiedClock(entry.CopiedAt)).
+						FontSize(float32(10.5)).
+						Font(presentation.MonoFontFamily).
+						TextColor(presentation.ColorTextFaint).
+						SingleLine()
+				}
+			})
+		})
+	})
+	if btn.Clicked() {
+		s.selectedID = entry.ID
+		s.host.Refresh()
+	}
+}
+
+func (s *State) detailPreviewPane(c *ui.Context, entry domain.ClipboardEntry, preview *clipPreviewImage) {
+	justCopied := entry.ID == s.copiedEntry
+	kindText := clipCardMetaLabel(entry)
+	if kindText == "" {
+		kindText = "文本"
+	}
+	metaExtra := ""
+	switch entry.Kind {
+	case domain.ClipKindFile:
+		if len(entry.Files) > 0 {
+			metaExtra = fmt.Sprintf("%d 个文件", len(entry.Files))
+		}
+	case domain.ClipKindImage:
+		if entry.ImageBytes > 0 {
+			metaExtra = ByteSize(entry.ImageBytes)
+		}
+	default:
+		if n := utf8.RuneCountInString(strings.TrimSpace(entry.Content)); n > 0 {
+			metaExtra = fmt.Sprintf("%d 字符", n)
+		}
+	}
+
+	presentation.CardSurface(ui.Column(c).
+		Fill().
+		Background(presentation.ColorSurface).
+		Border(1, presentation.ColorBorder).
+		Radius(presentation.RadiusPanel).
+		Clip()).
+		Children(func() {
+			// 预览区顶栏。
+			ui.Row(c).
+				FillWidth().
+				Shrink(0).
+				Padding(float32(12), float32(16)).
+				AlignItems(ui.Center).
+				Gap(float32(8)).
+				Children(func() {
+					presentation.IndexTag(c, strings.ToUpper(kindText))
+					ui.Text(c, copiedClock(entry.CopiedAt)).
+						FontSize(float32(11.5)).
+						Font(presentation.MonoFontFamily).
+						TextColor(presentation.ColorTextMuted).
+						SingleLine()
+					if metaExtra != "" {
+						ui.Text(c, "· "+metaExtra).
+							FontSize(float32(11.5)).
+							Font(presentation.MonoFontFamily).
+							TextColor(presentation.ColorTextFaint).
+							SingleLine()
+					}
+					ui.Spacer(c)
+					copyLabel := "复制"
+					if justCopied {
+						copyLabel = "已复制"
+					}
+					if presentation.CardButton(c, copyLabel, presentation.ButtonPrimary).Clicked() {
+						s.copyEntry(entry)
+					}
+				})
+			presentation.RowDivider(c)
+			// 预览区正文。
+			ui.Scroll(c).FillWidth().Grow(1).Children(func() {
+				ui.Column(c).FillWidth().Padding(float32(18), float32(20)).Gap(float32(10)).Children(func() {
+					switch {
+					case entry.Kind == domain.ClipKindImage:
+						if preview != nil && preview.bitmap != nil {
+							ui.Image(c, preview.bitmap).FillWidth().MaxHeight(float32(420)).Radius(presentation.RadiusField).Fit(ui.Contain)
+						} else {
+							ui.Text(c, "图片预览加载中…").FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted)
+						}
+					case entry.Kind == domain.ClipKindFile && len(entry.Files) > 0:
+						for idx, rawPath := range entry.Files {
+							filePath := strings.TrimSpace(rawPath)
+							if filePath == "" {
+								continue
+							}
+							c.Key(fmt.Sprintf("clip-file-%s-%d", entry.ID, idx))
+							s.detailFileItem(c, filePath)
+						}
+					default:
+						body := entry.Content
+						if strings.TrimSpace(body) == "" {
+							body = entry.Line()
+						}
+						txt := ui.Text(c, body).
+							FillWidth().
+							FontSize(float32(13.5)).
+							LineHeight(1.65).
+							TextColor(presentation.ColorText).
+							Wrap()
+						if entry.Kind == domain.ClipKindCode || entry.Kind == domain.ClipKindJSON || entry.Kind == domain.ClipKindURL {
+							txt.Font(presentation.MonoFontFamily).FontSize(float32(12.5))
+						}
+					}
+				})
+			})
+		})
+}
+
+func (s *State) detailFileItem(c *ui.Context, filePath string) {
+	openFolder := func() {
+		mygo.Shell.ShowItemInFolder(filePath)
+	}
+	attachMenu := func(el ui.Element) ui.Element {
+		return el.ContextMenu(func(m *ui.Menu) {
+			if m.Item("打开所在文件夹").Chosen() {
+				openFolder()
+			}
+			if m.Item("复制文件路径").Chosen() {
+				s.copyFilePath(filePath)
+			}
+		})
+	}
+
+	ui.Column(c).FillWidth().Gap(float32(8)).Children(func() {
+		if isImageFilePath(filePath) {
+			img := s.previewFileImage(filePath)
+			switch {
+			case img != nil && img.bitmap != nil:
+				box := attachMenu(ui.Box(c).
+					FillWidth().
+					Padding(float32(8)).
+					Radius(presentation.RadiusField).
+					Background(presentation.ColorField).
+					Border(1, presentation.ColorBorder).
+					Clip().
+					Center())
+				box.Children(func() {
+					ui.Image(c, img.bitmap).FillWidth().MaxHeight(float32(400)).Radius(float32(4)).Fit(ui.Contain)
+				})
+			case s.fileImageLoading[filePath]:
+				ui.Text(c, "图片加载中…").FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted)
+			}
+		}
+
+		pathRow := attachMenu(ui.Row(c).
+			FillWidth().
+			Padding(float32(8), float32(12)).
+			Radius(presentation.RadiusField).
+			Background(presentation.ColorField).
+			Border(1, presentation.ColorBorder).
+			AlignItems(ui.Center).
+			Gap(float32(10)).
+			Tooltip("右键打开所在文件夹"))
+		pathRow.Children(func() {
+			ui.Text(c, filePath).
+				FontSize(float32(12)).
+				Font(presentation.MonoFontFamily).
+				TextColor(presentation.ColorTextBody).
+				Wrap().
+				Grow(1).
+				MinWidth(0)
+			if presentation.TextAction(c, "打开文件夹", presentation.ColorTextMuted).Shrink(0).Clicked() {
+				openFolder()
+			}
+		})
 	})
 }
 
@@ -433,12 +676,13 @@ func (s *State) masonryCard(c *ui.Context, entry domain.ClipboardEntry, preview 
 
 	bg := presentation.ColorSurface
 	border := presentation.ColorBorder
-	card := ui.ButtonBase(c).
+	card := presentation.CardSurface(ui.ButtonBase(c).
 		Label(entry.Line()).
 		FillWidth().
 		Padding(float32(12)).
 		Radius(presentation.RadiusPanel).
-		Cursor(ui.CursorPointer)
+		Transition(presentation.HoverTransition).
+		Cursor(ui.CursorPointer))
 	switch {
 	case justCopied:
 		bg = presentation.ColorBrandTint

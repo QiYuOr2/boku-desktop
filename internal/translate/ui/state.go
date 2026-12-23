@@ -67,6 +67,7 @@ type State struct {
 	historyErr        error
 	historyLoaded     bool
 	historyQuery      string
+	historySelectedID string
 	historyConfirmDel string
 	historyConfirmClr bool
 	historyCopiedKey  string

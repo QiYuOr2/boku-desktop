@@ -39,8 +39,45 @@ func RefreshButton(c *ui.Context, markSVG *ui.SVG, loading, retry bool) ui.Eleme
 			mark.TextColor(PanelFaint)
 		}
 	})
-	if loading && mark.Valid() {
-		mark.Rotate(mark.Loop(spinKey, spinPeriod, ui.Linear) * 360)
+	if mark.Valid() {
+		if loading {
+			mark.Rotate(mark.Loop(spinKey, spinPeriod, ui.Linear) * 360)
+		} else {
+			ApplyIconMotion(mark, button.Hovered() || button.Focused(), IconMotionSpin)
+		}
+	}
+	return button
+}
+
+// QuietRefreshButton 是与 QuietIconButton 同尺寸（14px 图形 + 4px 内边距）的刷新动作：
+// 悬停时顺时针弹性旋动，刷新中持续匀速旋转。
+func QuietRefreshButton(c *ui.Context, markSVG *ui.SVG, loading bool) ui.Element {
+	var mark ui.Element
+	button := ui.ButtonBase(c).Label("刷新全部").Tooltip("刷新全部").
+		Radius(CardMarkPad).
+		Padding(CardMarkPad).
+		Transition(HoverTransition).
+		Cursor(ui.CursorPointer)
+	switch {
+	case button.Pressed():
+		button = button.Background(PanelPress)
+	case button.Hovered() || button.Focused():
+		button = button.Background(PanelHover)
+	}
+	active := button.Hovered() || button.Focused()
+	button.Children(func() {
+		ink := PanelFaint
+		if active || loading {
+			ink = ColorTextSoft
+		}
+		mark = ui.Icon(c, markSVG).Size(float32(SizeCardMark), float32(SizeCardMark)).Shrink(0).TextColor(ink)
+	})
+	if mark.Valid() {
+		if loading {
+			mark.Rotate(mark.Loop(spinKey, spinPeriod, ui.Linear) * 360)
+		} else {
+			ApplyIconMotion(mark, active, IconMotionSpin)
+		}
 	}
 	return button
 }

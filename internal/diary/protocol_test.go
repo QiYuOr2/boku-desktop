@@ -45,6 +45,21 @@ func TestValidSyncFixturesDecode(t *testing.T) {
 			t.Fatalf("push_request_attachment_metadata payload: %+v err=%v", p.Attachments, err)
 		}
 	}
+	if req, err := DecodePushRequest(syncFixture(t, "push_request_playtime.json")); err != nil || len(req.Mutations) != 1 || req.Mutations[0].EntityType != EntityPlaytimeSession {
+		t.Fatalf("push_request_playtime: len=%d err=%v", len(req.Mutations), err)
+	}
+	if _, err := DecodeSnapshotPutRequest(syncFixture(t, "snapshot_put_request.json")); err != nil {
+		t.Fatalf("snapshot_put_request: %v", err)
+	}
+	if _, err := DecodeSnapshotPutResponse(syncFixture(t, "snapshot_put_response.json")); err != nil {
+		t.Fatalf("snapshot_put_response: %v", err)
+	}
+	if _, err := DecodeSnapshotsResponse(syncFixture(t, "snapshots_response.json")); err != nil {
+		t.Fatalf("snapshots_response: %v", err)
+	}
+	if _, err := DecodeSnapshotHistoryResponse(syncFixture(t, "snapshot_history_response.json")); err != nil {
+		t.Fatalf("snapshot_history_response: %v", err)
+	}
 	if resp, err := DecodePushResponse(syncFixture(t, "push_response_mixed.json")); err != nil || len(resp.Results) != 3 {
 		t.Fatalf("push_response_mixed: len=%d err=%v", len(resp.Results), err)
 	}
@@ -106,6 +121,9 @@ func TestMalformedSyncFixturesRejected(t *testing.T) {
 		{"malformed_push_unknown_status.json", func(b []byte) error { _, err := DecodePushResponse(b); return err }},
 		{"malformed_push_attachment_missing_mime.json", func(b []byte) error { _, err := DecodePushRequest(b); return err }},
 		{"malformed_push_attachment_bad_coordinate.json", func(b []byte) error { _, err := DecodePushRequest(b); return err }},
+		{"malformed_playtime_zero_duration.json", func(b []byte) error { _, err := DecodePushRequest(b); return err }},
+		{"malformed_snapshot_empty_observations.json", func(b []byte) error { _, err := DecodeSnapshotPutRequest(b); return err }},
+		{"malformed_snapshot_error_status.json", func(b []byte) error { _, err := DecodeSnapshotPutRequest(b); return err }},
 		{"malformed_attachment_bad_sha256.json", func(b []byte) error { _, err := DecodeAttachmentUploadRequest(b); return err }},
 		{"malformed_error_missing_code.json", func(b []byte) error { _, err := DecodeError(b); return err }},
 	}

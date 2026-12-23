@@ -2,28 +2,23 @@ package presentation
 
 import "github.com/egoist/mygo/ui"
 
-// AppRailWidth 是主窗口左侧窄图标一级导航栏的固定宽度（4px 栅格）。
-const AppRailWidth float32 = 56
+// AppRailWidth 是主窗口左侧 68px 阳极银铝/石墨硬件键帽导航轨宽度。
+const AppRailWidth float32 = 68
 
-// RailItem 描述窄图标一级导航栏中的一个目标入口。
+// RailItem 描述左侧硬件键帽导航轨中的一个目标入口。
 type RailItem struct {
 	Target PageTarget
 	Label  string
 	Mark   *ui.SVG
 }
 
-// AppRail 绘制主窗口左侧 56px 窄图标导航栏：上方主功能组 + 底部固定组，
-// 图标遵循 24×24 透明框内 18px 尺寸，选中项使用安静中性底 + 左侧 3px 品牌绿指示条。
+// AppRail 绘制主窗口左侧 68px 硬件键帽导航轨。
 func AppRail(c *ui.Context, active PageTarget, primary []RailItem, bottom []RailItem, onSelect func(PageTarget)) {
 	AppRailWithBrand(c, active, nil, false, primary, bottom, onSelect)
 }
 
-// AppRailWithBrand 在 AppRail 基础上支持在 Windows 自绘标题栏模式下于顶部展示应用图标与可拖拽留白。
+// AppRailWithBrand 在 AppRail 基础上于顶部展示实体图标徽章，并支持窗口拖拽。
 func AppRailWithBrand(c *ui.Context, active PageTarget, brand *ui.Bitmap, draggable bool, primary []RailItem, bottom []RailItem, onSelect func(PageTarget)) {
-	topPad := float32(14)
-	if brand != nil {
-		topPad = 12
-	}
 	ui.Column(c).
 		Width(AppRailWidth).
 		FillHeight().
@@ -31,35 +26,51 @@ func AppRailWithBrand(c *ui.Context, active PageTarget, brand *ui.Bitmap, dragga
 		Background(ColorSidebar).
 		BorderWidth(0, 1, 0, 0).
 		BorderColor(ColorBorder).
-		Padding(topPad, float32(0), float32(14), float32(0)).
+		Padding(float32(12), float32(0), float32(12), float32(0)).
 		AlignItems(ui.Stretch).
 		Gap(float32(6)).
 		Children(func() {
 			if brand != nil {
-				brandSlot := ui.Box(c).
+				brandSlot := ui.Column(c).
 					FillWidth().
-					Height(float32(36)).
-					Padding(0, 0, float32(6), 0).
+					Padding(float32(2), 0, float32(8), 0).
 					Shrink(0).
-					Center()
+					AlignItems(ui.Center).
+					Gap(float32(4))
 				if draggable {
 					brandSlot.DragWindow()
 				}
 				brandSlot.Children(func() {
-					ui.Box(c).Size(float32(24), float32(24)).Radius(float32(6)).Clip().Center().Children(func() {
-						ui.Image(c, brand).Size(float32(24), float32(24))
-					})
+					CardSurface(ui.Box(c).
+						Size(float32(34), float32(34)).
+						Radius(float32(6)).
+						Background(ColorSurface).
+						Border(1, ColorBorder).
+						Center()).
+						Children(func() {
+							ui.Image(c, brand).Size(float32(20), float32(20)).Fit(ui.Contain)
+						})
+					ui.Text(c, "BOKU").
+						FontSize(float32(8.5)).
+						FontWeight(700).
+						Font(MonoFontFamily).
+						LetterSpacing(1.2).
+						TextColor(ColorTextMuted).
+						SingleLine()
 				})
 			}
+
 			for _, item := range primary {
 				if railButton(c, item, item.Target == active) && onSelect != nil {
 					onSelect(item.Target)
 				}
 			}
+
 			spacer := ui.Box(c).FillWidth().Grow(1)
 			if draggable {
 				spacer.DragWindow()
 			}
+
 			for _, item := range bottom {
 				if railButton(c, item, item.Target == active) && onSelect != nil {
 					onSelect(item.Target)
@@ -68,11 +79,12 @@ func AppRailWithBrand(c *ui.Context, active PageTarget, brand *ui.Bitmap, dragga
 		})
 }
 
+// railButton 选中态采用抬升陶瓷白/石墨实体键帽 + 左侧 3px 信号橙竖条，不铺突兀纯黑块。
 func railButton(c *ui.Context, item RailItem, selected bool) bool {
 	c.Key("rail-" + string(item.Target))
 	clicked := false
-	ui.Row(c).FillWidth().Height(float32(38)).AlignItems(ui.Center).Children(func() {
-		indicator := ui.Box(c).Size(float32(3), float32(20)).Shrink(0).Radius(0, float32(3), float32(3), 0)
+	ui.Row(c).FillWidth().Height(float32(46)).AlignItems(ui.Center).Children(func() {
+		indicator := ui.Box(c).Size(float32(3), float32(24)).Shrink(0).Radius(0, float32(2), float32(2), 0)
 		if selected {
 			indicator.Background(ColorBrand)
 		} else {
@@ -82,37 +94,58 @@ func railButton(c *ui.Context, item RailItem, selected bool) bool {
 		btn := ui.ButtonBase(c).
 			Label(item.Label).
 			Tooltip(item.Label).
-			Size(float32(38), float32(38)).
-			Radius(float32(10)).
+			Size(float32(50), float32(44)).
+			Radius(float32(6)).
 			Focusable().
 			Role(ui.RoleTab).
 			Background(ui.Transparent).
+			Transition(HoverTransition).
 			Center().
 			Cursor(ui.CursorPointer)
 		ink := ColorTextMuted
+		iconInk := ColorTextMuted
+		weight := 500
 		switch {
 		case selected:
-			btn.Background(ColorHover)
+			btn = ControlElevation(btn.Background(ColorSurface).Border(1, ColorBorder))
 			ink = ColorText
+			iconInk = ColorBrand
+			weight = 600
 		case btn.Pressed():
-			btn.Background(ColorActive)
+			btn = btn.Background(ColorActive)
 			ink = ColorText
+			iconInk = ColorText
 		case btn.Hovered() || btn.Focused():
-			btn.Background(ColorMuted)
+			btn = btn.Background(ColorHover)
 			ink = ColorText
+			iconInk = ColorText
 		}
 		btn.Children(func() {
-			if item.Mark != nil {
-				ui.Box(c).Size(IconBoxSize, IconBoxSize).Center().Children(func() {
-					ui.Icon(c, item.Mark).Size(IconGlyphSize, IconGlyphSize).TextColor(ink)
-				})
-			} else {
-				ui.Text(c, item.Label).FontSize(SizeSmall).FontWeight(600).TextColor(ink).SingleLine()
-			}
+			ui.Column(c).AlignItems(ui.Center).Gap(float32(3)).Children(func() {
+				if item.Mark != nil {
+					AnimatedIcon(c, item.Mark, float32(16), iconInk, btn.Hovered() || btn.Focused(), railIconMotion(item.Target))
+				}
+				ui.Text(c, item.Label).
+					FontSize(float32(10)).
+					FontWeight(weight).
+					TextColor(ink).
+					SingleLine()
+			})
 		})
 		clicked = btn.Clicked()
 		ui.Spacer(c)
 		ui.Box(c).Size(float32(3), float32(1)).Shrink(0)
 	})
 	return clicked
+}
+
+func railIconMotion(target PageTarget) IconMotion {
+	switch target {
+	case PageSettings:
+		return IconMotionGear
+	case PageDiary, PageFlash, PageTools:
+		return IconMotionTilt
+	default:
+		return IconMotionPop
+	}
 }

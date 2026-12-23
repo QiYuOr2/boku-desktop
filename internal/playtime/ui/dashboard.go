@@ -12,8 +12,8 @@ import (
 
 const (
 	dashWideThreshold float32 = 540
-	dashDefaultWidth  float32 = 928
-	dashDefaultHeight float32 = 292
+	dashDefaultWidth  float32 = 964
+	dashDefaultHeight float32 = 318
 )
 
 type dashboardMetrics struct {
@@ -31,6 +31,7 @@ type dashboardMetrics struct {
 	rankCoverW     float32
 	rankCoverH     float32
 	rankRowGap     float32
+	dayLimit       int
 	dayChipsPerRow int
 }
 
@@ -42,32 +43,40 @@ func computeDashboardMetrics(cardWidth, cardHeight float32) dashboardMetrics {
 		cardHeight = dashDefaultHeight
 	}
 	narrow := cardWidth < dashWideThreshold
-	// 卡片外层有 2px 边框与 14+18=32px 垂直内边距；正文再扣除 24px 标题行与 14px 间距。
-	contentH := cardHeight - 34
-	if contentH < 200 {
-		contentH = 200
+	// 卡片外层有 2px 边框与 12+12=24px 垂直内边距；正文再扣除 28px 标题行与 10px 间距。
+	contentH := cardHeight - 26
+	if contentH < 160 {
+		contentH = 160
 	}
 	bodyH := contentH - 38
-	if bodyH < 160 {
-		bodyH = 160
+	if bodyH < 120 {
+		bodyH = 120
 	}
 
-	weekPlotH := bodyH - 76
-	if weekPlotH < 112 {
-		weekPlotH = 112
+	// 左栏固定占用：dashFigure(~46) + gap(8) + 柱列内边距(8) + 柱标间距(4) + 星期标签(14) + 安全余量(6) = 86px。
+	weekPlotH := bodyH - 86
+	if weekPlotH < 56 {
+		weekPlotH = 56
 	}
 	if weekPlotH > 210 {
 		weekPlotH = 210
 	}
-	weekBarMax := weekPlotH - 20
-
-	const monthGap = float32(4)
-	monthCell := float32(int((bodyH - 40 - 5*monthGap) / 6))
-	if monthCell < 22 {
-		monthCell = 22
+	weekBarMax := weekPlotH - 18
+	if weekBarMax < 24 {
+		weekBarMax = 24
 	}
-	if monthCell > 32 {
-		monthCell = 32
+
+	monthGap := float32(4)
+	if bodyH < 210 {
+		monthGap = 3
+	}
+	// 月历左栏：星期行(14) + 2*gap(8) + 6行格子 + 5*monthGap + 图例(14) + 安全余量(6) = 42 + 5*monthGap + 6*monthCell。
+	monthCell := float32(int((bodyH - 42 - 5*monthGap) / 6))
+	if monthCell < 16 {
+		monthCell = 16
+	}
+	if monthCell > 30 {
+		monthCell = 30
 	}
 
 	m := dashboardMetrics{
@@ -75,50 +84,60 @@ func computeDashboardMetrics(cardWidth, cardHeight float32) dashboardMetrics {
 		contentH:       contentH,
 		bodyH:          bodyH,
 		colGap:         20,
-		weekBarW:       28,
+		weekBarW:       26,
 		weekPlotH:      weekPlotH,
 		weekBarMax:     weekBarMax,
 		weekLabels:     []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"},
 		monthCell:      monthCell,
 		monthGap:       monthGap,
-		rankCoverW:     24,
-		rankCoverH:     36,
-		rankRowGap:     7,
+		rankCoverW:     22,
+		rankCoverH:     32,
+		rankRowGap:     6,
 		dayChipsPerRow: 4,
 	}
 	if narrow {
 		m.colGap = 14
-		m.weekBarW = 18
+		m.weekBarW = 16
 		m.weekLabels = []string{"日", "一", "二", "三", "四", "五", "六"}
-		m.rankCoverW = 22
-		m.rankCoverH = 33
-		m.rankRowGap = 7
+		m.rankCoverW = 20
+		m.rankCoverH = 30
+		m.rankRowGap = 6
 		m.dayChipsPerRow = 2
-		// 窄卡（如 3×4 约 458pt）左栏限制在一半宽度内，保证右栏排行有足够宽度显示游戏名与时长。
+		// 窄卡左栏限制在一半宽度内，保证右栏排行有足够宽度显示游戏名与时长。
 		maxLeftW := (cardWidth - 34 - m.colGap*2 - 1) * 0.50
-		if maxLeftW > 140 {
+		if maxLeftW > 120 {
 			byW := float32(int((maxLeftW - 6*monthGap) / 7))
 			if byW < m.monthCell {
 				m.monthCell = byW
 			}
 		}
-		if m.monthCell < 22 {
-			m.monthCell = 22
+		if m.monthCell < 16 {
+			m.monthCell = 16
 		}
 	}
 
 	stride := m.rankCoverH + m.rankRowGap
-	availRankH := bodyH - 52
+	availRankH := bodyH - 54
 	if availRankH < stride {
-		m.rankLimit = 3
+		m.rankLimit = 2
 	} else {
 		m.rankLimit = int((availRankH + m.rankRowGap) / stride)
-		if m.rankLimit < 3 {
-			m.rankLimit = 3
+		if m.rankLimit < 2 {
+			m.rankLimit = 2
 		}
 		if m.rankLimit > 6 {
 			m.rankLimit = 6
 		}
+	}
+
+	// 日视图：figure(46) + ribbon(8) + 间距(18) = 72px，剩余空间按每款游戏约 54px 限制条数避免溢出滚动。
+	availDayH := bodyH - 72
+	m.dayLimit = int((availDayH + 8) / 56)
+	if m.dayLimit < 1 {
+		m.dayLimit = 1
+	}
+	if m.dayLimit > 5 {
+		m.dayLimit = 5
 	}
 	return m
 }
@@ -135,7 +154,7 @@ func (p *Panel) DrawDashboard(c *ui.Context, recorder *playtime.Recorder, cardWi
 
 func (p *Panel) drawDashboardSessions(c *ui.Context, sessions []playtime.Session, now time.Time, cardWidth, cardHeight float32) {
 	m := computeDashboardMetrics(cardWidth, cardHeight)
-	ui.Column(c).FillWidth().MinHeight(m.contentH).Gap(float32(14)).Children(func() {
+	ui.Column(c).Fill().Gap(float32(10)).Children(func() {
 		p.dashboardHeader(c, sessions, now, m)
 		switch p.span {
 		case 1:
@@ -245,35 +264,38 @@ func (p *Panel) dashboardDay(c *ui.Context, sessions []playtime.Session, now tim
 		return
 	}
 	dayRibbonWithHeight(c, games, day, float32(8))
-	coverW, coverH := float32(36), float32(54)
-	if m.narrow {
-		coverW, coverH = 32, 48
+	coverW, coverH := float32(32), float32(48)
+	if m.narrow || m.bodyH < 200 {
+		coverW, coverH = 26, 39
 	}
-	ui.Column(c).FillWidth().Gap(float32(10)).Children(func() {
-		for index, game := range games {
+	shown := games
+	if len(shown) > m.dayLimit {
+		shown = shown[:m.dayLimit]
+	}
+	ui.Column(c).FillWidth().Gap(float32(8)).Children(func() {
+		for index, game := range shown {
 			name := p.gameName(game)
 			ink := gameInk(index)
+			runs := game.Runs
+			if len(runs) > m.dayChipsPerRow {
+				runs = runs[:m.dayChipsPerRow]
+			}
 			ui.Row(c).FillWidth().Gap(float32(10)).AlignItems(ui.Start).Children(func() {
 				p.cover(c, game.AppID, coverW, coverH)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(float32(6)).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(float32(5)).Children(func() {
 					ui.Row(c).FillWidth().Gap(float32(6)).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Size(dayChip, dayChip).Radius(float32(3)).Shrink(0).Background(ink)
-						ui.Text(c, name).FontSize(float32(13.5)).FontWeight(600).TextColor(presentation.PanelInk).SingleLine().Grow(1).MinWidth(0)
+						ui.Text(c, name).FontSize(float32(13)).FontWeight(600).TextColor(presentation.PanelInk).SingleLine().Grow(1).MinWidth(0)
 						durationText := playtime.FormatSeconds(game.Seconds)
 						if len(games) > 1 && total > 0 {
 							pct := (game.Seconds*100 + total/2) / total
 							durationText = fmt.Sprintf("%s · %d%%", durationText, pct)
 						}
-						ui.Text(c, durationText).FontSize(float32(12.5)).FontWeight(500).TextColor(presentation.PanelFaint).SingleLine().Shrink(0)
+						ui.Text(c, durationText).FontSize(float32(12)).FontWeight(500).TextColor(presentation.PanelFaint).SingleLine().Shrink(0)
 					})
-					ui.Column(c).FillWidth().Padding(0, 0, 0, dayChip+6).Gap(float32(4)).Children(func() {
-						for i := 0; i < len(game.Runs); i += m.dayChipsPerRow {
-							end := min(i+m.dayChipsPerRow, len(game.Runs))
-							ui.Row(c).FillWidth().Gap(float32(6)).Children(func() {
-								for _, run := range game.Runs[i:end] {
-									dashSessionChip(c, run, ink)
-								}
-							})
+					ui.Row(c).FillWidth().Padding(0, 0, 0, dayChip+6).Gap(float32(6)).Children(func() {
+						for _, run := range runs {
+							dashSessionChip(c, run, ink)
 						}
 					})
 				})
@@ -306,8 +328,8 @@ func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now ti
 		leftGrow, rightGrow = 5, 4
 	}
 	ui.Row(c).FillWidth().Grow(1).Gap(m.colGap).AlignItems(ui.Stretch).Children(func() {
-		// 左栏：周总计与 7 天柱状图（撑满卡片高度，点击有记录的日子可下钻到日视图）。
-		ui.Column(c).Grow(leftGrow).MinWidth(0).Gap(float32(10)).Children(func() {
+		// 左栏：周总计与 7 天柱状图（严格按 bodyH 自适应，绝不触发上下滚动）。
+		ui.Column(c).Grow(leftGrow).MinWidth(0).Gap(float32(8)).Children(func() {
 			meta := ""
 			if activeDays > 0 {
 				if m.narrow {
@@ -358,8 +380,8 @@ func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now ti
 						}
 					}
 					col.Children(func() {
-						ui.Column(c).FillWidth().Gap(float32(6)).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Height(m.weekPlotH).Gap(float32(4)).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).FillWidth().Gap(float32(4)).AlignItems(ui.Center).Children(func() {
+							ui.Column(c).Height(m.weekPlotH).Gap(float32(3)).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 								if d.Seconds > 0 {
 									ui.Text(c, shortSeconds(d.Seconds)).FontSize(presentation.SizeQuickTiny).TextColor(presentation.PanelFaint).SingleLine()
 								}

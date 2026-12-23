@@ -54,13 +54,15 @@ const (
 // State 持有桌面端日记窗口与设置页日记区的全部交互状态。
 // 所有字段仅在主 UI 线程上读写，后台 I/O 与网络结果都经 host.OnMain 回到主线程。
 type State struct {
-	svc          *diary.Service
-	host         presentation.Host
-	mark         *ui.SVG
-	syncMark     *ui.SVG
-	settingsMark *ui.SVG
-	openSettings func()
-	icons        diaryIcons
+	svc              *diary.Service
+	host             presentation.Host
+	mark             *ui.SVG
+	syncMark         *ui.SVG
+	settingsMark     *ui.SVG
+	openSettings     func()
+	openSyncSettings func()
+	onSyncTriggered  func()
+	icons            diaryIcons
 
 	mode         viewMode
 	lastToday    diary.DateKey
@@ -217,6 +219,9 @@ func New(svc *diary.Service, host presentation.Host, mark *ui.SVG, openSettings 
 			}
 			return ui.DecodeBitmap(data)
 		},
+	}
+	if svc != nil {
+		s.ReloadSyncStatusLocal()
 	}
 	return s
 }
@@ -469,6 +474,22 @@ func (s *State) SetHeaderMarks(syncMark, settingsMark *ui.SVG) {
 	}
 	s.syncMark = syncMark
 	s.settingsMark = settingsMark
+}
+
+// SetOpenSyncSettings 注入跳转到独立「云同步」设置页的回调；未设置时回退到 openSettings。
+func (s *State) SetOpenSyncSettings(fn func()) {
+	if s == nil {
+		return
+	}
+	s.openSyncSettings = fn
+}
+
+// SetOnSyncTriggered 在登录成功或手动点击立即同步时回调，供主装配联动同步面板快照与游戏时长。
+func (s *State) SetOnSyncTriggered(fn func()) {
+	if s == nil {
+		return
+	}
+	s.onSyncTriggered = fn
 }
 
 // FlushOnClose 在窗口关闭或应用退出前落盘未保存的编辑草稿，避免丢失内容。

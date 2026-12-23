@@ -11,10 +11,10 @@ import (
 )
 
 const (
-	mainWindowWidth     = 1040
-	mainWindowHeight    = 700
-	mainWindowMinWidth  = 820
-	mainWindowMinHeight = 540
+	mainWindowWidth     = 1080
+	mainWindowHeight    = 720
+	mainWindowMinWidth  = 860
+	mainWindowMinHeight = 560
 )
 
 // openMainWindow 打开统一主窗口并落到默认页（看板，若未开放则回退首个可用页）。
@@ -156,6 +156,7 @@ func (s *State) onEnterMainPage(page presentation.PageTarget) {
 	case presentation.PageSettings:
 		s.RefreshSelectionAccess()
 		s.RefreshAutostart()
+		s.cacheBilibiliAvatars()
 		s.credentialUI.LoadCredentials()
 		if s.diaryUI != nil {
 			s.diaryUI.ReloadSyncSettings()
@@ -209,7 +210,7 @@ func (s *State) onMainWindowFocus() {
 func (s *State) openSettingsSectionByName(name string) {
 	s.openMainPage(presentation.PageSettings)
 	if kind, ok := settingsSectionFromName(name); ok {
-		if kind == sectionDiary && s.diaryUI != nil {
+		if (kind == sectionDiary || kind == sectionCloudSync) && s.diaryUI != nil {
 			s.diaryUI.ReloadSyncSettings()
 		}
 		s.settingsInstant = true
@@ -221,6 +222,8 @@ func settingsSectionFromName(name string) (settingsSectionKind, bool) {
 	switch name {
 	case "apikey", "api_key", "credentials":
 		return sectionAPIKey, true
+	case "sync", "cloud_sync", "cloudsync":
+		return sectionCloudSync, true
 	case "translate":
 		return sectionTranslate, true
 	case "live":
@@ -384,22 +387,24 @@ func (s *State) diaryWithTitleBar(c *ui.Context) {
 	})
 }
 
-// flashWithTitleBar 在 Windows 自绘标题栏模式下，为便签页提供与看板/设置一致的 54px 顶栏。
+// flashWithTitleBar 在 Windows 自绘标题栏模式下，为便签页提供与看板/设置一致的 48px 仪器顶栏。
 func (s *State) flashWithTitleBar(c *ui.Context) {
 	ui.Column(c).Fill().Background(presentation.ColorCanvas).Children(func() {
 		ui.Row(c).
 			FillWidth().
-			Height(float32(54)).
+			Height(float32(48)).
 			Shrink(0).
 			Background(presentation.ColorSidebar).
 			BorderWidth(0, 0, 1, 0).
 			BorderColor(presentation.ColorBorder).
-			Padding(0, float32(16), 0, presentation.PageEdge).
+			Padding(0, float32(14), 0, presentation.PageEdge).
 			AlignItems(ui.Center).
+			Gap(float32(10)).
 			DragWindow().
 			Children(func() {
+				presentation.IndexTag(c, "03")
 				ui.Text(c, "便签").
-					FontSize(float32(16)).
+					FontSize(float32(15)).
 					FontWeight(600).
 					TextColor(presentation.ColorText).
 					SingleLine().

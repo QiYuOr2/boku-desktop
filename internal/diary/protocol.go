@@ -14,7 +14,8 @@ import (
 var ErrMalformed = errors.New("sync protocol: malformed message")
 
 const (
-	EntityDiaryEntry = "diary_entry"
+	EntityDiaryEntry      = "diary_entry"
+	EntityPlaytimeSession = "playtime_session"
 
 	OperationUpsert = "upsert"
 	OperationDelete = "delete"
@@ -23,11 +24,18 @@ const (
 	StatusDuplicate = "duplicate"
 	StatusConflict  = "conflict"
 
+	SnapshotStatusOK      = "ok"
+	SnapshotStatusPartial = "partial"
+
+	SnapshotApplied      = "applied"
+	SnapshotIgnoredStale = "ignored_stale"
+
 	UploadRequired  = "upload_required"
 	AlreadyUploaded = "already_uploaded"
 
-	MaxMutationsPerPush = 100
-	MaxPayloadBytes     = 256 * 1024
+	MaxMutationsPerPush     = 100
+	MaxPayloadBytes         = 256 * 1024
+	MaxSnapshotObservations = 64
 )
 
 var (
@@ -69,6 +77,61 @@ func IsID(v string) bool { return canonicalID.MatchString(v) }
 
 // IsSHA256 判断是否为 64 位小写十六进制 SHA-256。
 func IsSHA256(v string) bool { return sha256HexRe.MatchString(v) }
+
+// IsEntityType 判断是否为协议 v1 支持的同步实体类型。
+func IsEntityType(v string) bool {
+	return v == EntityDiaryEntry || v == EntityPlaytimeSession
+}
+
+type PlaytimeSessionPayload struct {
+	AppID           string    `json:"appId"`
+	Name            string    `json:"name"`
+	StartedAt       time.Time `json:"startedAt"`
+	EndedAt         time.Time `json:"endedAt"`
+	DurationSeconds int64     `json:"durationSeconds"`
+	Devices         string    `json:"devices,omitempty"`
+}
+
+type SnapshotObservation struct {
+	MetricKey  string    `json:"metricKey"`
+	Kind       string    `json:"kind"`
+	Number     *int64    `json:"number,omitempty"`
+	Text       *string   `json:"text,omitempty"`
+	ObservedAt time.Time `json:"observedAt"`
+}
+
+type PanelSnapshot struct {
+	PanelID      string                `json:"panelId"`
+	ProviderID   string                `json:"providerId"`
+	ObservedAt   time.Time             `json:"observedAt"`
+	Status       string                `json:"status"`
+	Currency     string                `json:"currency,omitempty"`
+	Message      string                `json:"message,omitempty"`
+	Observations []SnapshotObservation `json:"observations"`
+}
+
+type SnapshotPutRequest struct {
+	ProviderID   string                `json:"providerId"`
+	ObservedAt   time.Time             `json:"observedAt"`
+	Status       string                `json:"status"`
+	Currency     string                `json:"currency,omitempty"`
+	Message      string                `json:"message,omitempty"`
+	Observations []SnapshotObservation `json:"observations"`
+}
+
+type SnapshotPutResponse struct {
+	Status   string        `json:"status"`
+	Snapshot PanelSnapshot `json:"snapshot"`
+}
+
+type SnapshotsResponse struct {
+	Snapshots []PanelSnapshot `json:"snapshots"`
+}
+
+type SnapshotHistoryResponse struct {
+	PanelID   string          `json:"panelId"`
+	Snapshots []PanelSnapshot `json:"snapshots"`
+}
 
 type Mutation struct {
 	MutationID  string          `json:"mutationId"`
@@ -576,11 +639,151 @@ func EntryFromPayload(entityID string, payload DiaryEntryPayload) (Entry, error)
 	}, nil
 }
 
+func DecodePlaytimeSessionPayload(data []byte) (PlaytimeSessionPayload, error) {
+	var p PlaytimeSessionPayload
+	if err := json.Unmarshal(data, &p); err != nil {
+		return p, malformed("playtime payload: %v", err)
+	}
+	appID := strings.TrimSpace(p.AppID)
+	name := strings.TrimSpace(p.Name)
+	if appID == "" || len([]rune(appID)) > 100 || name == "" || len([]rune(name)) > 200 {
+		return p, malformed("playtime payload: appId or name")
+	}
+	if len([]rune(p.Devices)) > 200 {
+		return p, malformed("playtime payload: devices too long")
+	}
+	if p.StartedAt.IsZero() || p.EndedAt.IsZero() || !p.EndedAt.After(p.StartedAt) {
+		return p, malformed("playtime payload: invalid timestamps")
+	}
+	if p.DurationSeconds <= 0 {
+		return p, malformed("playtime payload: durationSeconds must be > 0")
+	}
+	return p, nil
+}
+
+func DecodeSnapshotPutRequest(data []byte) (SnapshotPutRequest, error) {
+	var req SnapshotPutRequest
+	if err := json.Unmarshal(data, &req); err != nil {
+		return req, malformed("snapshot put request: %v", err)
+	}
+	if err := validateSnapshotFields(req.ProviderID, req.ObservedAt, req.Status, req.Currency, req.Message, req.Observations); err != nil {
+		return req, malformed("snapshot put request: %v", err)
+	}
+	return req, nil
+}
+
+func DecodeSnapshotPutResponse(data []byte) (SnapshotPutResponse, error) {
+	var resp SnapshotPutResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return resp, malformed("snapshot put response: %v", err)
+	}
+	if resp.Status != SnapshotApplied && resp.Status != SnapshotIgnoredStale {
+		return resp, malformed("snapshot put response: status %q", resp.Status)
+	}
+	if err := validatePanelSnapshot(resp.Snapshot); err != nil {
+		return resp, malformed("snapshot put response: %v", err)
+	}
+	return resp, nil
+}
+
+func DecodeSnapshotsResponse(data []byte) (SnapshotsResponse, error) {
+	var resp SnapshotsResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return resp, malformed("snapshots response: %v", err)
+	}
+	if resp.Snapshots == nil {
+		return resp, malformed("snapshots response: missing snapshots")
+	}
+	for i, s := range resp.Snapshots {
+		if err := validatePanelSnapshot(s); err != nil {
+			return resp, malformed("snapshot %d: %v", i, err)
+		}
+	}
+	return resp, nil
+}
+
+func DecodeSnapshotHistoryResponse(data []byte) (SnapshotHistoryResponse, error) {
+	var resp SnapshotHistoryResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return resp, malformed("snapshot history response: %v", err)
+	}
+	if !canonicalID.MatchString(resp.PanelID) || resp.Snapshots == nil {
+		return resp, malformed("snapshot history response: panelId or snapshots")
+	}
+	for i, s := range resp.Snapshots {
+		if err := validatePanelSnapshot(s); err != nil {
+			return resp, malformed("snapshot %d: %v", i, err)
+		}
+		if s.PanelID != resp.PanelID {
+			return resp, malformed("snapshot %d: panelId mismatch", i)
+		}
+	}
+	return resp, nil
+}
+
+func validatePanelSnapshot(s PanelSnapshot) error {
+	if !canonicalID.MatchString(s.PanelID) {
+		return errors.New("panelId must be lowercase canonical UUID")
+	}
+	return validateSnapshotFields(s.ProviderID, s.ObservedAt, s.Status, s.Currency, s.Message, s.Observations)
+}
+
+func validateSnapshotFields(providerID string, observedAt time.Time, status, currency, message string, observations []SnapshotObservation) error {
+	provider := strings.TrimSpace(providerID)
+	if provider == "" || len([]rune(provider)) > 64 {
+		return errors.New("providerId")
+	}
+	if observedAt.IsZero() {
+		return errors.New("observedAt")
+	}
+	if status != SnapshotStatusOK && status != SnapshotStatusPartial {
+		return fmt.Errorf("status %q", status)
+	}
+	if len([]rune(currency)) > 16 || len([]rune(message)) > 500 {
+		return errors.New("currency or message too long")
+	}
+	if len(observations) == 0 || len(observations) > MaxSnapshotObservations {
+		return fmt.Errorf("observations count %d", len(observations))
+	}
+	seen := make(map[string]bool, len(observations))
+	hasContent := false
+	for i, obs := range observations {
+		key := strings.TrimSpace(obs.MetricKey)
+		if key == "" || len([]rune(key)) > 120 || seen[key] {
+			return fmt.Errorf("observation %d: metricKey", i)
+		}
+		seen[key] = true
+		if obs.ObservedAt.IsZero() {
+			return fmt.Errorf("observation %d: observedAt", i)
+		}
+		switch obs.Kind {
+		case "number", "duration":
+			if obs.Number == nil || obs.Text != nil {
+				return fmt.Errorf("observation %d: %s requires number only", i, obs.Kind)
+			}
+			hasContent = true
+		case "text":
+			if obs.Text == nil || obs.Number != nil || len([]rune(*obs.Text)) > 500 {
+				return fmt.Errorf("observation %d: text requires text only", i)
+			}
+			if strings.TrimSpace(*obs.Text) != "" {
+				hasContent = true
+			}
+		default:
+			return fmt.Errorf("observation %d: kind %q", i, obs.Kind)
+		}
+	}
+	if !hasContent {
+		return errors.New("observations contain no non-empty values")
+	}
+	return nil
+}
+
 func validateMutation(m Mutation) error {
 	if !canonicalID.MatchString(m.MutationID) || !canonicalID.MatchString(m.EntityID) {
 		return errors.New("ids must be lowercase canonical UUIDs")
 	}
-	if m.EntityType != EntityDiaryEntry {
+	if !IsEntityType(m.EntityType) {
 		return fmt.Errorf("entity type %q", m.EntityType)
 	}
 	if m.BaseVersion == nil || *m.BaseVersion < 0 {
@@ -589,7 +792,7 @@ func validateMutation(m Mutation) error {
 	if len(m.Payload) > MaxPayloadBytes {
 		return errors.New("payload too large")
 	}
-	return validatePayload(m.Operation, m.Payload)
+	return validatePayload(m.EntityType, m.Operation, m.Payload)
 }
 
 func validateResult(r PushResult) error {
@@ -616,21 +819,29 @@ func validateChange(c Change) error {
 	if c.Cursor == "" || !canonicalID.MatchString(c.EntityID) || c.Version < 1 {
 		return errors.New("cursor, entityId or version")
 	}
-	if c.EntityType != EntityDiaryEntry {
+	if !IsEntityType(c.EntityType) {
 		return fmt.Errorf("entity type %q", c.EntityType)
 	}
-	return validatePayload(c.Operation, c.Payload)
+	return validatePayload(c.EntityType, c.Operation, c.Payload)
 }
 
-func validatePayload(operation string, payload json.RawMessage) error {
+func validatePayload(entityType, operation string, payload json.RawMessage) error {
 	empty := len(payload) == 0 || bytes.Equal(bytes.TrimSpace(payload), []byte("null"))
 	switch operation {
 	case OperationUpsert:
 		if empty {
 			return errors.New("upsert without payload")
 		}
-		_, err := DecodeDiaryEntryPayload(payload)
-		return err
+		switch entityType {
+		case EntityDiaryEntry:
+			_, err := DecodeDiaryEntryPayload(payload)
+			return err
+		case EntityPlaytimeSession:
+			_, err := DecodePlaytimeSessionPayload(payload)
+			return err
+		default:
+			return fmt.Errorf("entity type %q", entityType)
+		}
 	case OperationDelete:
 		if !empty {
 			return errors.New("delete with payload")

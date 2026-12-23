@@ -119,6 +119,8 @@ type Deps struct {
 	// Updates 是更新检查。没有它的 State 不绘制更新行、不启动检查、也不加入托盘菜单。
 	// 该接口是表现层自己的，因此这里不 import internal/update 或 MyGo 的更新器。
 	Updates UpdateService
+	// SyncRemote 在手动刷新时异步触发面板快照与游戏时长的云同步（可选）。
+	SyncRemote func()
 }
 
 // AnimeService 是动画功能面向表现层的小契约，定义在此使 app 不依赖该功能包。
@@ -142,6 +144,8 @@ type BilibiliService interface {
 	Notifications() (live, dynamic bool)
 	Configure(context.Context, bool, []int64, int, int, bool, bool) error
 	View() ([]domain.FollowedUpdate, time.Time, bool, error)
+	Creator(int64) (domain.FollowedCreator, bool)
+	EnsureProfiles(context.Context, []int64) error
 	Refresh(context.Context) error
 	RefreshIfNeeded(context.Context) error
 	// Avatar 返回某个创作者已抓取的头像字节，或 nil。
@@ -150,11 +154,17 @@ type BilibiliService interface {
 
 // State 是整个表现层状态，仅在主线程读写。
 type dashboardState struct {
-	dashboardEditing    bool
-	dashboardDraggingID string
-	dashboardGridWidth  float32
-	dashboardStatus     string
-	dashboardScrolls    map[string]*dashboardCardScroll
+	dashboardEditing        bool
+	dashboardDraggingID     string
+	dashboardResizingID     string
+	dashboardResizeAxis     uint8
+	dashboardResizeAccumDX  float32
+	dashboardResizeAccumDY  float32
+	dashboardResizeStartCol int
+	dashboardResizeStartRow int
+	dashboardGridWidth      float32
+	dashboardStatus         string
+	dashboardScrolls        map[string]*dashboardCardScroll
 }
 
 type settingsNavState struct {
@@ -201,16 +211,20 @@ type State struct {
 	dashboardLayout      *preferences.DashboardLayout
 	dashboardLayoutStore preferences.LayoutStore
 	dashboardState
-	updates    UpdateService
-	notifier   desktopNotifier
-	updateUI   *updateui.State
-	dark       bool
-	systemDark bool
-	trayIcon   []byte
-	appIcon    *ui.Bitmap
+	updates          UpdateService
+	syncRemote       func()
+	remoteSyncing    bool
+	lastRemoteSyncAt time.Time
+	notifier         desktopNotifier
+	updateUI         *updateui.State
+	dark             bool
+	systemDark       bool
+	trayIcon         []byte
+	appIcon          *ui.Bitmap
 	appIcons
 	tray                   *mygo.Tray
 	panel                  *mygo.Window
+	trayMenu               *mygo.Window
 	panelPopover           bool
 	panelInjectedDark      bool
 	mainWindow             *mygo.Window
@@ -287,6 +301,7 @@ func New(app *mygo.Application, deps Deps) (*State, error) {
 		applyAppearance:      deps.ApplyAppearance,
 		popoverAppearance:    deps.PopoverAppearance,
 		updates:              deps.Updates,
+		syncRemote:           deps.SyncRemote,
 		notifier:             mygoNotifier{},
 		dark:                 appearance.Dark(false),
 		trayIcon:             trayIcon,
@@ -349,18 +364,10 @@ func (s *State) initFeatureUIs(deps Deps) {
 		QRPhoneMark:     s.qrPhoneMark,
 		QRTextMark:      s.historyText,
 	})
-	s.panelUI = panelui.New(deps.Panels, s.featureHost(), s.openSettings, s.deepseekMark, s.codexMark, s.grokMark, s.githubMark, s.gaugeMark, s.refreshMark)
+	catalog := s.panelCatalog()
+	s.panelUI = panelui.New(deps.Panels, s.featureHost(), s.openSettings, s.gaugeMark, s.refreshMark, catalog)
 	s.preferencesUI = preferencesui.New(deps.Autostart, s.featureHost())
-	s.layoutUI = preferencesui.NewLayout(s.quickWindowLayout, deps.QuickWindowLayoutStore, s.featureHost(), s.layoutMark, s.eyeMark, s.eyeOffMark, s.gripMark, map[string]presentation.PanelMark{
-		"deepseek":       s.panelUI.ProviderMark("deepseek"),
-		"codex":          s.panelUI.ProviderMark("codex"),
-		"grok":           s.panelUI.ProviderMark("grok"),
-		"github_actions": s.panelUI.ProviderMark("github_actions"),
-		"anime":          {SVG: s.tvMark},
-		"bilibili":       {SVG: s.bilibiliMark},
-		"playtime":       {SVG: s.steamMark},
-		"clipboard":      {SVG: s.clipboardMark},
-	})
+	s.layoutUI = preferencesui.NewLayout(s.quickWindowLayout, deps.QuickWindowLayoutStore, s.featureHost(), s.layoutMark, s.eyeMark, s.eyeOffMark, s.gripMark, s.layoutBlockCatalog(catalog))
 	s.layoutUI.SetOffer(func(id string) bool {
 		switch id {
 		case "playtime":
@@ -389,6 +396,8 @@ func (s *State) initFeatureUIs(deps Deps) {
 	if deps.Diary != nil || deps.DiaryUnavailable {
 		s.diaryUI = diaryui.New(deps.Diary, s.featureHost(), s.diaryMark, s.openDiarySettings)
 		s.diaryUI.SetHeaderMarks(s.refreshMark, s.settingsMark)
+		s.diaryUI.SetOpenSyncSettings(s.openCloudSyncSettings)
+		s.diaryUI.SetOnSyncTriggered(s.syncRemote)
 	}
 	if deps.Live != nil {
 		s.liveUI = liveui.New(liveui.Config{
@@ -554,6 +563,18 @@ func (s *State) refreshAsync(force bool) {
 	s.bilibiliUI.RefreshAsync(false)
 }
 
+// SetRemoteSyncState 在主线程更新面板快照与游戏时长云同步的实时状态，驱动看板顶栏同步指示器。
+func (s *State) SetRemoteSyncState(syncing, succeeded bool) {
+	if s == nil {
+		return
+	}
+	s.remoteSyncing = syncing
+	if !syncing && succeeded {
+		s.lastRemoteSyncAt = time.Now()
+	}
+	s.Refresh()
+}
+
 // refreshAllManual 响应悬浮窗与看板右上角的全局刷新按钮，强制刷新全部面板、动画更新与 UP 动态。
 func (s *State) refreshAllManual() {
 	for _, panel := range s.panelService.List() {
@@ -561,6 +582,9 @@ func (s *State) refreshAllManual() {
 	}
 	s.animeUI.RefreshAsync(true)
 	s.bilibiliUI.RefreshAsync(true)
+	if s.syncRemote != nil {
+		s.syncRemote()
+	}
 }
 
 func (s *State) anyRefreshing() bool {

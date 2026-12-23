@@ -1,0 +1,19 @@
+{
+  "mutations": [
+    {
+      "mutationId": "0198b000-0000-7000-8000-000000000021",
+      "entityType": "playtime_session",
+      "entityId": "0198b000-0000-7000-8000-0000000000f1",
+      "operation": "upsert",
+      "baseVersion": 0,
+      "payload": {
+        "appId": "1172470",
+        "name": "Apex Legends",
+        "startedAt": "2026-11-20T12:00:00Z",
+        "endedAt": "2026-11-20T13:30:00Z",
+        "durationSeconds": 5400,
+        "devices": "dualsense"
+      }
+    }
+  ]
+}

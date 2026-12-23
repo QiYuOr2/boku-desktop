@@ -47,24 +47,25 @@ func ButtonSized(c *ui.Context, label string, tone ButtonTone, size ButtonSize) 
 	b := ui.ButtonBase(c).Label(label)
 	switch tone {
 	case ButtonPrimary:
-		b = b.
+		b = PrimaryElevation(b.
 			Height(size.height).
 			Padding(0, size.pad).
 			Radius(RadiusField).
-			Background(ColorBrand).
-			TextColor(ColorOnBrand).
+			Background(ColorKeyPrimary).
+			TextColor(ColorOnKeyPrimary).
 			FontSize(size.font).
 			FontWeight(500).
-			Justify(ui.Start).
-			Cursor(ui.CursorPointer)
+			Justify(ui.Center).
+			Transition(HoverTransition).
+			Cursor(ui.CursorPointer))
 		switch {
 		case b.Pressed():
-			b = b.Background(ColorBrandPressed)
+			b = b.Background(ColorKeyPrimaryPressed)
 		case b.Hovered() || b.Focused():
-			b = b.Background(ColorBrandHover)
+			b = b.Background(ColorKeyPrimaryHover)
 		}
 	case ButtonSecondary:
-		b = b.
+		b = ControlElevation(b.
 			Height(size.height).
 			Padding(0, size.pad).
 			Radius(RadiusField).
@@ -73,8 +74,9 @@ func ButtonSized(c *ui.Context, label string, tone ButtonTone, size ButtonSize) 
 			TextColor(ColorText).
 			FontSize(size.font).
 			FontWeight(500).
-			Justify(ui.Start).
-			Cursor(ui.CursorPointer)
+			Justify(ui.Center).
+			Transition(HoverTransition).
+			Cursor(ui.CursorPointer))
 		switch {
 		case b.Pressed():
 			b = b.Background(ColorActive)
@@ -130,9 +132,15 @@ func TextAction(c *ui.Context, label string, Ink ui.Color) ui.Element {
 //
 // 它是快捷窗口的页脚动作：设计在 14 点图形周围留 p-1，位于该窗口其余部分的 stone 底面上。
 func QuietIconButton(c *ui.Context, mark *ui.SVG, label string) ui.Element {
+	return QuietIconButtonWithMotion(c, mark, label, IconMotionPop)
+}
+
+// QuietIconButtonWithMotion 是带指定 kubai-icon 悬停动效的次要图标按钮。
+func QuietIconButtonWithMotion(c *ui.Context, mark *ui.SVG, label string, motion IconMotion) ui.Element {
 	b := ui.ButtonBase(c).Label(label).Tooltip(label).
 		Radius(CardMarkPad).
 		Padding(CardMarkPad).
+		Transition(HoverTransition).
 		Cursor(ui.CursorPointer)
 	switch {
 	case b.Pressed():
@@ -140,13 +148,13 @@ func QuietIconButton(c *ui.Context, mark *ui.SVG, label string) ui.Element {
 	case b.Hovered() || b.Focused():
 		b = b.Background(PanelHover)
 	}
+	active := b.Hovered() || b.Focused()
 	b.Children(func() {
-		icon := ui.Icon(c, mark).Size(float32(SizeCardMark), float32(SizeCardMark)).Shrink(0)
-		if b.Hovered() || b.Focused() {
-			icon.TextColor(ColorTextSoft)
-		} else {
-			icon.TextColor(PanelFaint)
+		ink := PanelFaint
+		if active {
+			ink = ColorTextSoft
 		}
+		AnimatedIcon(c, mark, float32(SizeCardMark), ink, active, motion)
 	})
 	return b
 }
@@ -168,6 +176,7 @@ func CardIconButton(c *ui.Context, mark *ui.SVG, label string) ui.Element {
 	b := ui.ButtonBase(c).Label(label).Tooltip(label).
 		Radius(float32(4)).
 		Padding(CardMarkPad).
+		Transition(HoverTransition).
 		Cursor(ui.CursorPointer).
 		HandleInput(DeclinesInput)
 	switch {
@@ -176,13 +185,20 @@ func CardIconButton(c *ui.Context, mark *ui.SVG, label string) ui.Element {
 	case b.Hovered() || b.Focused():
 		b = b.Background(ColorCardLine)
 	}
+	active := b.Hovered() || b.Focused()
+	motion := IconMotionPop
+	switch label {
+	case "关闭":
+		motion = IconMotionClose
+	case "复制", "复制原文", "复制译文":
+		motion = IconMotionTilt
+	}
 	b.Children(func() {
-		icon := ui.Icon(c, mark).Size(float32(SizeCardMark), float32(SizeCardMark)).Shrink(0)
-		if b.Hovered() || b.Focused() {
-			icon.TextColor(ColorTextSoft)
-		} else {
-			icon.TextColor(ColorEyebrow)
+		ink := ColorEyebrow
+		if active {
+			ink = ColorTextSoft
 		}
+		AnimatedIcon(c, mark, float32(SizeCardMark), ink, active, motion)
 	})
 	return b
 }
@@ -196,6 +212,7 @@ func CardIconToggle(c *ui.Context, mark *ui.SVG, label string, on bool) ui.Eleme
 	b := ui.ButtonBase(c).Label(label).Tooltip(label).
 		Radius(float32(4)).
 		Padding(CardMarkPad).
+		Transition(HoverTransition).
 		Cursor(ui.CursorPointer).
 		HandleInput(DeclinesInput)
 	switch {
@@ -206,40 +223,41 @@ func CardIconToggle(c *ui.Context, mark *ui.SVG, label string, on bool) ui.Eleme
 	case b.Hovered() || b.Focused():
 		b = b.Background(ColorCardLine)
 	}
+	active := b.Hovered() || b.Focused()
 	b.Children(func() {
-		icon := ui.Icon(c, mark).Size(float32(SizeCardMark), float32(SizeCardMark)).Shrink(0)
+		ink := ColorEyebrow
 		if on {
-			icon.TextColor(c.Theme().Accent)
-		} else if b.Hovered() || b.Focused() {
-			icon.TextColor(ColorTextSoft)
-		} else {
-			icon.TextColor(ColorEyebrow)
+			ink = c.Theme().Accent
+		} else if active {
+			ink = ColorTextSoft
 		}
+		AnimatedIcon(c, mark, float32(SizeCardMark), ink, active, IconMotionTilt)
 	})
 	return b
 }
 
-// Segmented 是在几个短选项中的选择：内凹中性轨道 + 抬升白/深色滑块，保持 90/10 克制单色层次。
+// Segmented 是在几个短选项中的硬件键帽选择：内凹银铝轨道 + 抬升纯白/石墨键帽。
 func Segmented(c *ui.Context, selected *int, labels ...string) ui.Element {
 	parts := ui.SegmentedBase(c, selected, len(labels))
 	parts.Track.
 		Padding(float32(2)).
-		Radius(RadiusField).
+		Radius(float32(5)).
 		Background(ColorTrack).
 		Border(1, ColorBorder)
 	parts.Track.Children(func() {
 		for index := range labels {
 			segment := parts.Segment(index).
 				Padding(float32(4), float32(10)).
-				Radius(float32(6)).
+				Radius(float32(3)).
 				FontSize(SizeSmall).
-				FontWeight(500)
+				FontWeight(500).
+				Transition(HoverTransition)
 			if index == *selected {
-				segment.
+				segment = ControlElevation(segment.
 					Background(ColorSurface).
 					Border(1, ColorBorder).
 					TextColor(ColorText).
-					FontWeight(600)
+					FontWeight(600))
 			} else {
 				segment.TextColor(ColorTextMuted)
 				if segment.Hovered() {

@@ -108,12 +108,14 @@ func TestLeavingDiaryPageAutoSavesDraft(t *testing.T) {
 
 func TestSettingsSectionNameMapping(t *testing.T) {
 	cases := map[string]settingsSectionKind{
-		"apikey":   sectionAPIKey,
-		"diary":    sectionDiary,
-		"layout":   sectionQuickLayout,
-		"general":  sectionGeneral,
-		"about":    sectionAbout,
-		"bilibili": sectionBilibili,
+		"apikey":     sectionAPIKey,
+		"sync":       sectionCloudSync,
+		"cloud_sync": sectionCloudSync,
+		"diary":      sectionDiary,
+		"layout":     sectionQuickLayout,
+		"general":    sectionGeneral,
+		"about":      sectionAbout,
+		"bilibili":   sectionBilibili,
 	}
 	for name, want := range cases {
 		got, ok := settingsSectionFromName(name)

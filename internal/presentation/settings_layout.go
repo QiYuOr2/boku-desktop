@@ -2,27 +2,28 @@ package presentation
 
 import "github.com/egoist/mygo/ui"
 
-// SettingsPanel 是单层设置分组面板（借鉴 cosscom/ui FramePanel p-0 + Separator）：
-// 承载在 ColorCanvas 上，内部只放扁平 SettingsRow 与 SettingsDivider，严禁嵌套卡片。
+// SettingsPanel 是单层硬件模块面板：落在暖铝/哑光黑底盘上，1px 机械边界 + 6px 精密圆角。
 func SettingsPanel(c *ui.Context, body func()) {
-	ui.Column(c).FillWidth().
+	CardSurface(ui.Column(c).FillWidth().
 		Background(ColorSurface).
 		Border(1, ColorBorder).
-		Radius(RadiusPanel).
+		Radius(RadiusPanel)).
 		Children(body)
 }
 
-// SettingsGroup 在单层面板上方附加可选的安静分组名，用于区分同一分区内的逻辑子组。
+// SettingsGroup 在模块上方附带紧凑等宽/无衬线小标，下方承接单层 SettingsPanel。
 func SettingsGroup(c *ui.Context, title string, body func()) {
 	if title == "" {
 		SettingsPanel(c, body)
 		return
 	}
 	ui.Column(c).FillWidth().Gap(FieldGap).Children(func() {
-		ui.Row(c).FillWidth().Padding(0, float32(4)).Children(func() {
+		ui.Row(c).FillWidth().Padding(0, float32(2)).AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+			ui.Box(c).Size(float32(4), float32(4)).Radius(1).Shrink(0).Background(ColorTextFaint)
 			ui.Text(c, title).
-				FontSize(SizeSmall).
-				FontWeight(500).
+				FontSize(float32(11.5)).
+				FontWeight(600).
+				LetterSpacing(0.3).
 				TextColor(ColorTextMuted).
 				SingleLine()
 		})
@@ -30,15 +31,15 @@ func SettingsGroup(c *ui.Context, title string, body func()) {
 	})
 }
 
-// SettingsRow 是设置面板内的一项，统一提供 16×16 留白与 8px 内部垂直间距。
+// SettingsRow 是设置面板内的一项，统一提供 14×16 留白与 8px 内部垂直间距。
 func SettingsRow(c *ui.Context, body func()) {
 	ui.Column(c).FillWidth().
-		Padding(SettingRowPadY, SettingRowPadX).
+		Padding(float32(14), SettingRowPadX).
 		Gap(FieldGap).
 		Children(body)
 }
 
-// SettingsRowCompact 用于列表项、键值行与单选选项等重复条目，纵向收紧至 12px（仍遵循 4px 栅格）。
+// SettingsRowCompact 用于列表项、键值行与单选选项等重复条目。
 func SettingsRowCompact(c *ui.Context, body func()) {
 	ui.Column(c).FillWidth().
 		Padding(SettingRowPadYCompact, SettingRowPadX).
@@ -51,41 +52,63 @@ func SettingsDivider(c *ui.Context) {
 	ui.Row(c).FillWidth().Height(1).Shrink(0).Background(ColorHairline)
 }
 
-// TactileSwitch 绘制视觉稿标志性的 44×24 内凹硬件 LED 拨动开关：
-// 开启态左侧点亮 5×5 品牌绿 LED 圆点、右侧为 18×18 悬浮圆钮；关闭态圆钮居左、轨道保持安静中性色。
+// TactileSwitch 绘制 Braun / Teenage Engineering 实体拨动开关（44×22）：
+// 开启态：信号橙槽道 + 左侧 I 竖标 + 右侧精密白钮（中心橙点）；
+// 关闭态：内凹中性槽道 + 左侧白钮 + 右侧 O 空心圆标。
 func TactileSwitch(c *ui.Context, on *bool, label string, onToggle func(bool)) ui.Element {
 	state := on != nil && *on
+	trackBg := ColorTrack
+	borderCol := ColorBorder
+	if state {
+		trackBg = ColorBrand
+		borderCol = ColorBrandPressed
+	}
 	btn := ui.ButtonBase(c).
 		Label(label).
-		Size(float32(44), float32(24)).
-		Radius(float32(12)).
-		Padding(float32(2), float32(2)).
-		Background(ColorTrack).
-		Border(1, ColorBorder).
+		Size(float32(44), float32(22)).
+		Radius(float32(11)).
+		Padding(float32(2), float32(3)).
+		Background(trackBg).
+		Border(1, borderCol).
 		AlignItems(ui.Center).
 		Focusable().
 		Role(ui.RoleSwitch).
 		Checked(state).
+		Transition(HoverTransition).
 		Cursor(ui.CursorPointer).
 		Shrink(0)
 	if btn.Hovered() || btn.Focused() {
-		btn = btn.Border(1, ColorTextMuted)
+		if state {
+			btn = btn.Background(ColorBrandHover)
+		} else {
+			btn = btn.Border(1, ColorTextMuted)
+		}
 	}
 	btn.Children(func() {
 		if state {
-			ui.Box(c).Size(float32(18), float32(18)).Shrink(0).Center().Children(func() {
-				ui.Box(c).Size(float32(5), float32(5)).Radius(999).Background(ColorBrand)
+			ui.Box(c).Size(float32(14), float32(14)).Shrink(0).Center().Children(func() {
+				ui.Box(c).Size(float32(1.5), float32(7)).Radius(1).Background(ui.Hex("#FFFFFF").Alpha(0.88))
 			})
 			ui.Spacer(c)
-			ui.Box(c).Size(float32(18), float32(18)).Shrink(0).Radius(999).
-				Background(ColorThumb).
-				Border(1, ColorBorder)
+			ui.Box(c).Size(float32(16), float32(16)).Shrink(0).Radius(999).
+				Background(ui.Hex("#FFFFFF")).
+				Center().
+				Children(func() {
+					ui.Box(c).Size(float32(4), float32(4)).Radius(999).Background(ColorBrand)
+				})
 			return
 		}
-		ui.Box(c).Size(float32(18), float32(18)).Shrink(0).Radius(999).
+		ui.Box(c).Size(float32(16), float32(16)).Shrink(0).Radius(999).
 			Background(ColorThumb).
-			Border(1, ColorBorder)
+			Border(1, ColorBorder).
+			Center().
+			Children(func() {
+				ui.Box(c).Size(float32(4), float32(4)).Radius(999).Background(ColorTextFaint.Alpha(0.45))
+			})
 		ui.Spacer(c)
+		ui.Box(c).Size(float32(14), float32(14)).Shrink(0).Center().Children(func() {
+			ui.Box(c).Size(float32(6), float32(6)).Radius(999).Border(1.2, ColorTextFaint.Alpha(0.65))
+		})
 	})
 	if btn.Clicked() {
 		next := !state
@@ -99,7 +122,7 @@ func TactileSwitch(c *ui.Context, on *bool, label string, onToggle func(bool)) u
 	return btn
 }
 
-// SettingsSwitchRow 绘制标准布尔设置项：左为名称（及必要的约束/状态行），右为 TactileSwitch。
+// SettingsSwitchRow 绘制标准布尔设置项。
 func SettingsSwitchRow(c *ui.Context, title, note string, on *bool, onToggle func(bool)) {
 	SettingsRow(c, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(GroupGap).Children(func() {
@@ -109,7 +132,7 @@ func SettingsSwitchRow(c *ui.Context, title, note string, on *bool, onToggle fun
 	})
 }
 
-// SettingsControlRow 绘制标准控件设置项：左为名称（及必要的约束/状态行），右为对齐控件。
+// SettingsControlRow 绘制标准控件设置项。
 func SettingsControlRow(c *ui.Context, title, note string, control func()) {
 	SettingsRow(c, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(GroupGap).Children(func() {
@@ -121,7 +144,7 @@ func SettingsControlRow(c *ui.Context, title, note string, control func()) {
 	})
 }
 
-// SettingsKVRow 绘制只读键值行，常用于关于信息或同步状态摘要。
+// SettingsKVRow 绘制只读键值行。
 func SettingsKVRow(c *ui.Context, label, value string, mono bool) {
 	SettingsRowCompact(c, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(GroupGap).Children(func() {
@@ -137,14 +160,13 @@ func SettingsKVRow(c *ui.Context, label, value string, mono bool) {
 				TextColor(ColorText).
 				SingleLine()
 			if mono {
-				text.Font("monospace")
+				text.Font(MonoFontFamily)
 			}
 		})
 	})
 }
 
-// PanelRowRadius 返回单层 SettingsPanel 内按首尾位置贴合圆角的四边半径，
-// 防止悬停或选中铺底溢出面板圆角。
+// PanelRowRadius 返回单层 SettingsPanel 内按首尾位置贴合圆角的四边半径。
 func PanelRowRadius(first, last bool) (tl, tr, br, bl float32) {
 	inner := float32(RadiusPanel - 1)
 	if first {
