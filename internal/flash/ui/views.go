@@ -89,30 +89,31 @@ func (s *State) CaptureView(c *ui.Context) {
 // smallPrimary 是捕获页脚与便签保存的按钮。label 只供辅助技术读取；文字是子元素，
 // 以便短行不会把它裁掉。
 func smallPrimary(c *ui.Context, label string) ui.Element {
-	b := ui.ButtonBase(c).Label(label).
-		Padding(float32(4), float32(11)).
-		Radius(float32(6)).
-		Background(presentation.ColorBrand).
+	b := presentation.PrimaryElevation(ui.ButtonBase(c).Label(label).
+		Padding(float32(5), float32(12)).
+		Radius(presentation.RadiusField).
+		Background(presentation.ColorKeyPrimary).
+		Transition(presentation.HoverTransition).
 		Shrink(0).
-		Cursor(ui.CursorPointer)
+		Cursor(ui.CursorPointer))
 	switch {
 	case b.Pressed():
-		b = b.Background(presentation.ColorBrandPressed)
+		b = b.Background(presentation.ColorKeyPrimaryPressed)
 	case b.Hovered() || b.Focused():
-		b = b.Background(presentation.ColorBrandHover)
+		b = b.Background(presentation.ColorKeyPrimaryHover)
 	}
 	b.Children(func() {
 		ui.Text(c, label).
 			FontSize(float32(presentation.SizeFine)).
 			FontWeight(500).
-			TextColor(presentation.ColorOnBrand).
+			TextColor(presentation.ColorOnKeyPrimary).
 			SingleLine()
 	})
 	return b
 }
 
-// PageView 是可嵌入统一主窗口的桌面便签页（不调用 c.Root()）：
-// 顶部收敛单行/自适应快速记录条与紧凑搜索框，下方全宽 3 列瀑布流便签卡片，不浪费侧栏空间。
+// PageView 是可嵌入统一主窗口的桌面便签页：
+// 左侧 300px 常驻搜索与多行输入工作台，右侧 2 列流体便签卡片区，消除大面积空白荒漠。
 func (s *State) PageView(c *ui.Context) {
 	c.OnShortcut(ui.Cmd, ui.KeyEnter, s.commit)
 	if ui.Cmd != ui.Ctrl {
@@ -121,62 +122,160 @@ func (s *State) PageView(c *ui.Context) {
 	c.OnShortcut(0, ui.KeyEscape, s.escape)
 
 	entries := s.visible()
-	if s.loadErr == nil && len(s.entries) == 0 {
-		s.emptyPageView(c)
-		return
-	}
-
-	ui.Scroll(c).Fill().Background(presentation.ColorCanvas).Children(func() {
-		ui.Row(c).
-			FillWidth().
-			Justify(ui.Center).
-			Padding(float32(16), presentation.PageEdge, float32(32), presentation.PageEdge).
+	ui.Row(c).Fill().Background(presentation.ColorCanvas).Children(func() {
+		// 左侧 300px 常驻工作台：搜索 + 多行输入面板 + 计数。
+		ui.Column(c).
+			Width(float32(300)).
+			FillHeight().
+			Shrink(0).
+			Background(presentation.ColorSidebar).
+			BorderWidth(0, 1, 0, 0).
+			BorderColor(presentation.ColorBorder).
+			Padding(float32(16)).
+			Gap(float32(12)).
 			Children(func() {
-				c.Key("flash-board-shell")
-				shell := ui.Column(c).FillWidth().MaxWidth(flashMaxWidth).Gap(float32(14))
-				if bounds := shell.Bounds(); bounds.W > 200 {
-					s.boardWidth = bounds.W
+				s.searchBox(c)
+				s.dockComposer(c)
+				ui.Spacer(c)
+				stat := fmt.Sprintf("TOTAL %d", len(s.entries))
+				if strings.TrimSpace(s.query) != "" {
+					stat = fmt.Sprintf("MATCH %d / %d", len(entries), len(s.entries))
 				}
-				shell.Children(func() {
-					if s.loadErr != nil {
-						message := "无法读取便签。"
-						if errors.Is(s.loadErr, flash.ErrUnreadable) {
-							message = "无法读取便签，原文件未被覆盖。"
-						}
-						presentation.Notice(c, presentation.NoteWarning, message)
-						return
-					}
-
-					s.topBar(c, len(entries))
-
-					if len(entries) == 0 {
-						s.emptySearchView(c)
-						return
-					}
-
-					width := s.boardWidth
-					if width <= 200 {
-						width = flashDefaultBoardW
-					}
-					cols := flashMasonryColumns(width)
-					colWidth := (width - float32(cols-1)*flashBoardGap) / float32(cols)
-					buckets := distributeFlashMasonry(entries, cols, func(entry flash.Entry) float32 {
-						return estimateFlashCardHeight(entry, colWidth)
+				ui.Row(c).FillWidth().
+					BorderWidth(1, 0, 0, 0).
+					BorderColor(presentation.ColorBorder).
+					Padding(float32(10), float32(2), 0, float32(2)).
+					AlignItems(ui.Center).
+					Children(func() {
+						ui.Text(c, stat).
+							FontSize(float32(10.5)).
+							Font(presentation.MonoFontFamily).
+							LetterSpacing(0.4).
+							TextColor(presentation.ColorTextFaint).
+							SingleLine()
 					})
+			})
 
-					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(flashBoardGap).Children(func() {
-						for colIdx, colEntries := range buckets {
-							c.Key(fmt.Sprintf("flash-col-%d", colIdx))
-							ui.Column(c).Grow(1).MinWidth(0).Gap(flashBoardGap).Children(func() {
-								for _, entry := range colEntries {
-									s.noteCard(c, entry)
-								}
-							})
-						}
-					})
+		// 右侧双列便签区。
+		ui.Scroll(c).FillHeight().Grow(1).MinWidth(0).Background(presentation.ColorCanvas).Children(func() {
+			c.Key("flash-board-shell")
+			shell := ui.Column(c).FillWidth().Padding(float32(18), float32(22), float32(32), float32(22)).Gap(float32(12))
+			if bounds := shell.Bounds(); bounds.W > 200 {
+				s.boardWidth = bounds.W
+			}
+			shell.Children(func() {
+				if s.loadErr != nil {
+					message := "无法读取便签。"
+					if errors.Is(s.loadErr, flash.ErrUnreadable) {
+						message = "无法读取便签，原文件未被覆盖。"
+					}
+					presentation.Notice(c, presentation.NoteWarning, message)
+					return
+				}
+				if len(s.entries) == 0 {
+					presentation.EmptyState(c, "还没有便签", "在左侧随手记下一条，支持 Ctrl + Enter 快速保存。", nil)
+					return
+				}
+				if len(entries) == 0 {
+					s.emptySearchView(c)
+					return
+				}
+
+				width := s.boardWidth
+				if width <= 200 {
+					width = 640
+				}
+				cols := 2
+				if width < 480 {
+					cols = 1
+				}
+				colWidth := (width - float32(cols-1)*flashBoardGap) / float32(cols)
+				buckets := distributeFlashMasonry(entries, cols, func(entry flash.Entry) float32 {
+					return estimateFlashCardHeight(entry, colWidth)
+				})
+
+				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(flashBoardGap).Children(func() {
+					for colIdx, colEntries := range buckets {
+						c.Key(fmt.Sprintf("flash-col-%d", colIdx))
+						ui.Column(c).Grow(1).MinWidth(0).Gap(flashBoardGap).Children(func() {
+							for _, entry := range colEntries {
+								s.noteCard(c, entry)
+							}
+						})
+					}
 				})
 			})
+		})
 	})
+}
+
+func (s *State) dockComposer(c *ui.Context) {
+	editing := s.editingID != ""
+	border := presentation.ColorBorder
+	if editing {
+		border = presentation.ColorBrand
+	}
+	presentation.CardSurface(ui.Column(c).
+		FillWidth().
+		Background(presentation.ColorSurface).
+		Border(1, border).
+		Radius(presentation.RadiusPanel).
+		Padding(float32(12), float32(14), float32(12), float32(14)).
+		Gap(float32(10))).
+		Children(func() {
+			if editing {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+					presentation.InstrumentDot(c, presentation.ColorBrand)
+					ui.Text(c, "正在编辑").
+						FontSize(presentation.SizeFine).
+						FontWeight(600).
+						TextColor(presentation.ColorBrand).
+						SingleLine()
+					ui.Spacer(c)
+					if presentation.TextAction(c, "取消", presentation.ColorTextMuted).Clicked() {
+						s.clearDraft()
+					}
+				})
+			}
+
+			field := ui.TextArea(c, &s.draft).
+				FillWidth().
+				Lines(5, 12).
+				MinHeight(float32(112)).
+				Padding(float32(2), 0).
+				FocusRing(false).
+				Border(0, ui.Transparent).
+				Background(ui.Transparent).
+				FontSize(float32(13.5)).
+				TextColor(presentation.ColorInputValue).
+				Placeholder("随手记一条…")
+			field.Bind(&s.draftHandle)
+			if s.focusDraft {
+				s.draftHandle.Focus(c)
+				s.focusDraft = false
+			}
+
+			if s.notice != "" {
+				kind := presentation.NotePlain
+				if s.noticeWarn {
+					kind = presentation.NoteWarning
+				}
+				presentation.Notice(c, kind, s.notice)
+			}
+
+			presentation.RowDivider(c)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+				s.saveKeys(c)
+				ui.Spacer(c)
+				saveLabel := "保存"
+				if editing {
+					saveLabel = "更新"
+				}
+				if smallPrimary(c, saveLabel).Clicked() {
+					s.commit()
+				}
+			})
+		})
 }
 
 // emptyPageView 在没有任何便签时，以居中的轻量快速记录条 + 安静文字引导承接，
@@ -263,13 +362,13 @@ func (s *State) composerBar(c *ui.Context) {
 	if editing {
 		border = presentation.ColorBrand
 	}
-	ui.Column(c).
+	presentation.CardSurface(ui.Column(c).
 		FillWidth().
 		Background(presentation.ColorSurface).
 		Border(1, border).
 		Radius(presentation.RadiusPanel).
 		Padding(float32(9), float32(12), float32(9), float32(14)).
-		Gap(float32(8)).
+		Gap(float32(8))).
 		Children(func() {
 			if editing {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
@@ -330,11 +429,11 @@ func (s *State) composerBar(c *ui.Context) {
 func (s *State) searchBox(c *ui.Context) {
 	ui.Row(c).
 		FillWidth().
-		Height(float32(44)).
+		Height(float32(36)).
 		Background(presentation.ColorSurface).
 		Border(1, presentation.ColorBorder).
-		Radius(presentation.RadiusPanel).
-		Padding(0, float32(12)).
+		Radius(presentation.RadiusField).
+		Padding(0, float32(10)).
 		AlignItems(ui.Center).
 		Gap(float32(6)).
 		Children(func() {
@@ -343,13 +442,13 @@ func (s *State) searchBox(c *ui.Context) {
 				SingleLine().
 				Grow(1).
 				MinWidth(0).
-				Height(float32(36)).
+				Height(float32(32)).
 				Padding(0).
 				Background(ui.Transparent).
 				Border(0, ui.Transparent).
 				FocusRing(false).
-				FontSize(presentation.SizeBody).
-				FixedLineHeight(presentation.InputLineHeight(presentation.SizeBody)).
+				FontSize(float32(13)).
+				FixedLineHeight(presentation.InputLineHeight(13)).
 				TextColor(presentation.ColorInputValue)
 			if strings.TrimSpace(s.query) != "" {
 				if presentation.TextAction(c, "清除", presentation.ColorTextMuted).Clicked() {
@@ -383,7 +482,7 @@ func (s *State) noteCard(c *ui.Context, entry flash.Entry) {
 	case hot:
 		border = presentation.ColorTextMuted.Alpha(0.45)
 	}
-	card = card.Background(bg).Border(1, border)
+	card = presentation.CardSurface(card.Background(bg).Border(1, border))
 
 	card.Children(func() {
 		if audioOnly {
@@ -404,7 +503,8 @@ func (s *State) noteCard(c *ui.Context, entry flash.Entry) {
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
 			ui.Text(c, when(entry.CreatedAt)).
-				FontSize(presentation.SizeFine).
+				FontSize(float32(11)).
+				Font(presentation.MonoFontFamily).
 				TextColor(presentation.ColorTextFaint).
 				SingleLine()
 			ui.Spacer(c)

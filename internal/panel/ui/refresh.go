@@ -31,6 +31,8 @@ func (s *State) RefreshPanelAsync(panelID string, force bool) {
 			slog.Warn("the panel could not be refreshed", "panel", panelID, "error", err)
 		case asked:
 			slog.Info("the panel was refreshed", "panel", panelID, "status", string(snapshot.Status))
+			providerID := panels.View(panelID).Panel.ProviderID
+			host.OnMain(func() { s.setLoginNotice(providerID, "") })
 		}
 		host.Refresh()
 	}()

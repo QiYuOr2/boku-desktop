@@ -2,6 +2,7 @@ package ui
 
 import (
 	"boku/internal/app/assets"
+	"boku/internal/presentation"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,8 +44,12 @@ func (s *State) ensureIcons() *diaryIcons {
 		return svg
 	}
 	s.icons.back = parse(assets.DiaryBack())
-	s.icons.edit = parse(assets.DiaryEdit())
-	s.icons.trash = parse(assets.DiaryTrash())
+	editRaw := assets.DiaryEdit()
+	s.icons.edit = parse(editRaw)
+	presentation.RegisterLayeredIcon(s.icons.edit, editRaw, presentation.LayeredPencilWrite)
+	trashRaw := assets.DiaryTrash()
+	s.icons.trash = parse(trashRaw)
+	presentation.RegisterLayeredIcon(s.icons.trash, trashRaw, presentation.LayeredTrashLid)
 	s.icons.sidebarClose = parse(assets.DiarySidebarClose())
 	s.icons.sidebarOpen = parse(assets.DiarySidebarOpen())
 	s.icons.calendar = parse(assets.DiaryCalendar())

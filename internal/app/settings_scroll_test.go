@@ -34,6 +34,7 @@ func TestSettingsTargetYClampsAndOffsetsViewport(t *testing.T) {
 func TestSettingsTabForSectionCoversAllSections(t *testing.T) {
 	cases := map[settingsSectionKind]settingsTabKind{
 		sectionAPIKey:           settingsTabSources,
+		sectionCloudSync:        settingsTabSources,
 		sectionAnime:            settingsTabSources,
 		sectionBilibili:         settingsTabSources,
 		sectionTranslate:        settingsTabTranslate,

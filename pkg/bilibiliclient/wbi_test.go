@@ -1,4 +1,4 @@
-package bilibili
+package bilibiliclient
 
 import (
 	"strings"
@@ -7,8 +7,6 @@ import (
 )
 
 func TestMixinKeyMatchesTheWireTable(t *testing.T) {
-	// 表的前几项是 46,47,18,2…，所以由该字母表构成的 64 字符密钥会映射成协议规定的
-	// 同一置换。
 	orig := "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+/"
 	got := mixinKey(orig)
 	if len(got) != 32 {
@@ -38,7 +36,6 @@ func TestSignWBIAddsTimestampAndSignature(t *testing.T) {
 	}
 }
 
-// 签名必须同时依赖参数和密钥；改变任一都必须改变摘要，否则上面的测试会在桩上也通过。
 func TestSignWBIDependsOnParamsAndKeys(t *testing.T) {
 	keys := wbiKeys{imgKey: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", subKey: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
 	now := time.Unix(1700000000, 0)
@@ -55,7 +52,7 @@ func TestSignWBIDependsOnParamsAndKeys(t *testing.T) {
 
 func TestEscapeWBIDropsTheProtocolCharacters(t *testing.T) {
 	if got := escapeWBI("a!b'c(d)e*f"); got != "abcdef" {
-		t.Errorf("escapeWBI strips !'()* → %q, want %q", got, "abcdef")
+		t.Errorf("escapeWBI strips !'()* -> %q, want %q", got, "abcdef")
 	}
 	if got := escapeWBI("a b"); got != "a+b" {
 		t.Errorf("spaces are encoded as %q", got)

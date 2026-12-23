@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -25,6 +26,9 @@ type PanelDef struct {
 	// Optional 标记用户可在设置窗口关闭的面板：数据不属于 Boku、或读取用户自有
 	// 内容的面板。非可选面板没有开关，设置窗口也不能提供。
 	Optional bool
+	// RemoteOnly 标记该面板仅通过云同步接收其他端上传的快照（例如桌面端接收 Apple 端智慧用电），
+	// 本机不主动调用 provider.Fetch，也不会在未同步到数据时报错。
+	RemoteOnly bool
 }
 
 // Panels 读取 provider 驱动的面板：保留每个面板最后一次良好快照，把并发刷新
@@ -39,6 +43,13 @@ type Panels struct {
 	// 装配没有设置文件：开关仅在本次运行内有效。
 	section *Section
 	saver   StoreSettings
+	// diskCache 保存各面板最近一次良好快照，冷启动时先呈现缓存数据再在后台刷新。
+	diskCache *Cache
+	// history 以追加账本方式保存所有面板的历史读数（额度、余额、电费等），绝不原地覆盖。
+	history *HistoryStore
+	// cloudSync 负责向同步服务端推送有效快照并拉取其他端同步的面板快照。
+	cloudSync      *CloudSync
+	onRemoteUpdate func()
 	// sources 是按 provider id 索引的、凭据并非来自存储的 provider。此处列出的
 	// provider 只向其 source 询问，绝不询问存储。该 map 在 NewPanels 中一次性
 	// 填充，此后只读。
@@ -200,6 +211,158 @@ func (p *Panels) add(def PanelDef) error {
 	return nil
 }
 
+// SetCache 挂载磁盘快照缓存并立刻恢复当前已注册且启用的面板快照（不发网络请求）。
+func (p *Panels) SetCache(cache *Cache) {
+	if cache == nil {
+		return
+	}
+	loaded := cache.Load()
+	p.mu.Lock()
+	p.diskCache = cache
+	for id, entry := range loaded {
+		def, known := p.byID[id]
+		if !known || !p.onLocked(def) {
+			continue
+		}
+		if err := checkSnapshot(def, entry.snapshot); err != nil {
+			continue
+		}
+		if _, exists := p.cache[id]; !exists {
+			p.cache[id] = entry
+		}
+	}
+	p.mu.Unlock()
+}
+
+// SetHistory 挂载本地追加式面板读数账本（panel_history.json）。
+func (p *Panels) SetHistory(history *HistoryStore) {
+	p.mu.Lock()
+	p.history = history
+	p.mu.Unlock()
+}
+
+// SetCloudSync 挂载面板快照云同步客户端。
+func (p *Panels) SetCloudSync(sync *CloudSync) {
+	p.mu.Lock()
+	p.cloudSync = sync
+	p.mu.Unlock()
+}
+
+// SetOnRemoteUpdate 在云端拉取合并到更新快照后回调通知界面刷新。
+func (p *Panels) SetOnRemoteUpdate(fn func()) {
+	p.mu.Lock()
+	p.onRemoteUpdate = fn
+	p.mu.Unlock()
+}
+
+// IsRemoteOnly 报告面板是否仅从云同步接收快照、不在本机直连 provider。
+func (p *Panels) IsRemoteOnly(panelID string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	def, ok := p.byID[panelID]
+	return ok && def.RemoteOnly
+}
+
+// MergeRemoteSnapshots 把远端拉回的快照合入本地缓存与历史账本：
+//   - 仅接受通过契约校验、状态非 error 且 observations 非空的快照；
+//   - 仅当本地无快照或远端 observedAt 严格晚于本地时才更新当前展示缓存；
+//   - 远端为空列表或缺少某些面板时，绝不清空或覆盖已有本地快照。
+func (p *Panels) MergeRemoteSnapshots(snapshots []domain.Snapshot) int {
+	if len(snapshots) == 0 {
+		return 0
+	}
+	p.mu.Lock()
+	updated := 0
+	var toRecord []domain.Snapshot
+	for _, snap := range snapshots {
+		if snap.Status == domain.StatusError || len(snap.Observations) == 0 || snap.ObservedAt.IsZero() {
+			continue
+		}
+		def, known := p.byID[snap.PanelID]
+		if !known || !p.onLocked(def) {
+			continue
+		}
+		if err := checkSnapshot(def, snap); err != nil {
+			continue
+		}
+		toRecord = append(toRecord, snap)
+		if existing, exists := p.cache[snap.PanelID]; exists && !snap.ObservedAt.After(existing.snapshot.ObservedAt) {
+			continue
+		}
+		p.cache[snap.PanelID] = cached{
+			snapshot:  snap,
+			fetchedAt: snap.ObservedAt.UTC(),
+		}
+		delete(p.lastErr, snap.PanelID)
+		updated++
+	}
+	if updated > 0 {
+		p.persistCacheLocked()
+	}
+	history := p.history
+	notify := p.onRemoteUpdate
+	p.mu.Unlock()
+
+	if history != nil {
+		for _, snap := range toRecord {
+			if err := history.Record(snap); err != nil {
+				slog.Warn("record remote panel snapshot history failed", "panelId", snap.PanelID, "err", err)
+			}
+		}
+	}
+	if updated > 0 && notify != nil {
+		notify()
+	}
+	return updated
+}
+
+// SyncRemote 从同步服务端拉取各面板最新有效快照并按防覆盖规则合入本地，
+// 同时把本地尚未过期的有效非只读快照补推一次，确保双端及时互通。
+func (p *Panels) SyncRemote(ctx context.Context) (int, error) {
+	p.mu.Lock()
+	syncClient := p.cloudSync
+	localSnapshots := make([]domain.Snapshot, 0, len(p.cache))
+	for id, entry := range p.cache {
+		def, known := p.byID[id]
+		if !known || def.RemoteOnly || !p.onLocked(def) {
+			continue
+		}
+		if entry.snapshot.Status != domain.StatusError && len(entry.snapshot.Observations) > 0 {
+			localSnapshots = append(localSnapshots, entry.snapshot)
+		}
+	}
+	p.mu.Unlock()
+	if syncClient == nil {
+		return 0, nil
+	}
+	for _, snap := range localSnapshots {
+		if err := syncClient.PushSnapshot(ctx, snap); err != nil {
+			slog.Debug("push local panel snapshot skipped", "panelId", snap.PanelID, "err", err)
+		}
+	}
+	remote, err := syncClient.PullSnapshots(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return p.MergeRemoteSnapshots(remote), nil
+}
+
+func (p *Panels) persistCacheLocked() {
+	if p.diskCache == nil {
+		return
+	}
+	copied := make(map[string]cached, len(p.cache))
+	for id, entry := range p.cache {
+		def, known := p.byID[id]
+		if known && p.onLocked(def) {
+			copied[id] = entry
+		}
+	}
+	if err := p.diskCache.Save(copied); err != nil {
+		slog.Warn("the panel snapshot cache could not be written", "event", "panel_cache_unwritable", "error", err)
+	}
+}
+
 // List 返回已启用的面板，按展示顺序。被用户关闭的面板完全不列出：既不绘制，
 // 也不会有任何东西去取它——对于凭据是他人登录的面板，这也意味着不会读取登录文件。
 func (p *Panels) List() []domain.Panel {
@@ -276,6 +439,7 @@ func (p *Panels) LoadChoices(ctx context.Context) error {
 	p.mu.Lock()
 	p.choices = choices
 	p.mu.Unlock()
+	p.applySavedCLIPaths()
 	return nil
 }
 
@@ -311,6 +475,11 @@ func (p *Panels) SetPanelOn(ctx context.Context, panelID string, on bool) error 
 		p.choices = make(map[string]bool)
 	}
 	p.choices[panelID] = on
+	if !on {
+		delete(p.cache, panelID)
+		delete(p.lastErr, panelID)
+		p.persistCacheLocked()
+	}
 	p.mu.Unlock()
 	return failed
 }
@@ -377,7 +546,7 @@ func (p *Panels) NeedsRefresh(panelID string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	def, ok := p.byID[panelID]
-	if !ok || !p.onLocked(def) {
+	if !ok || !p.onLocked(def) || def.RemoteOnly {
 		return false
 	}
 	if _, failed := p.lastErr[panelID]; failed {
@@ -405,6 +574,11 @@ func (p *Panels) Refresh(ctx context.Context, panelID string) (domain.Snapshot, 
 	def, known := p.byID[panelID]
 	running := p.inflight[panelID]
 	on := known && p.onLocked(def)
+	if known && on && def.RemoteOnly {
+		existing := p.cache[panelID].snapshot
+		p.mu.Unlock()
+		return existing, nil
+	}
 	p.mu.Unlock()
 	if !known || !on {
 		return domain.Snapshot{}, fmt.Errorf("%w: panel %s", domain.ErrNotFound, panelID)
@@ -444,15 +618,39 @@ func (p *Panels) Refresh(ctx context.Context, panelID string) (domain.Snapshot, 
 	p.mu.Lock()
 	delete(p.inflight, panelID)
 	result := snapshot
+	var (
+		history    *HistoryStore
+		cloudSync  *CloudSync
+		shouldPush bool
+	)
 	if err != nil {
 		p.lastErr[panelID] = err
 		result = p.cache[panelID].snapshot
 	} else {
 		p.cache[panelID] = cached{snapshot: snapshot, fetchedAt: p.now()}
 		delete(p.lastErr, panelID)
+		p.persistCacheLocked()
+		history = p.history
+		cloudSync = p.cloudSync
+		shouldPush = !def.RemoteOnly && snapshot.Status != domain.StatusError && len(snapshot.Observations) > 0
 	}
 	close(call.done)
 	p.mu.Unlock()
+
+	if err == nil && history != nil {
+		if recErr := history.Record(snapshot); recErr != nil {
+			slog.Warn("record panel snapshot history failed", "panelId", panelID, "err", recErr)
+		}
+	}
+	if shouldPush && cloudSync != nil {
+		go func(snap domain.Snapshot) {
+			pushCtx, cancel := context.WithTimeout(context.Background(), syncSnapshotTimeout)
+			defer cancel()
+			if pushErr := cloudSync.PushSnapshot(pushCtx, snap); pushErr != nil {
+				slog.Debug("panel snapshot cloud push skipped", "panelId", snap.PanelID, "err", pushErr)
+			}
+		}(snapshot)
+	}
 	return result, err
 }
 
@@ -473,6 +671,9 @@ func (p *Panels) RefreshIfNeeded(ctx context.Context, panelID string) (domain.Sn
 
 	if !known || !on {
 		return domain.Snapshot{}, false, fmt.Errorf("%w: panel %s", domain.ErrNotFound, panelID)
+	}
+	if def.RemoteOnly {
+		return entry.snapshot, false, nil
 	}
 	if fresh && !running {
 		return entry.snapshot, false, nil

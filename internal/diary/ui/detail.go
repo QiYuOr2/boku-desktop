@@ -436,8 +436,19 @@ func diaryHeaderIconBtn(c *ui.Context, key string, mark *ui.SVG, label string, s
 			iconEl = ui.Icon(c, mark).Size(presentation.IconGlyphSize, presentation.IconGlyphSize).TextColor(ink)
 		})
 	})
-	if spinning && iconEl.Valid() {
-		iconEl.Rotate(iconEl.Loop("diary-sync", 900*time.Millisecond, ui.Linear) * 360)
+	if iconEl.Valid() {
+		if spinning {
+			iconEl.Rotate(iconEl.Loop("diary-sync", 900*time.Millisecond, ui.Linear) * 360)
+		} else {
+			motion := presentation.IconMotionPop
+			switch key {
+			case "sync":
+				motion = presentation.IconMotionSpin
+			case "settings":
+				motion = presentation.IconMotionGear
+			}
+			presentation.ApplyIconMotion(iconEl, btn.Hovered() || btn.Focused(), motion)
+		}
 	}
 	return btn.Clicked()
 }
@@ -447,16 +458,23 @@ func primaryFullBtn(c *ui.Context, label string, p diaryPalette) ui.Element {
 		FillWidth().
 		Height(36).
 		Radius(8).
-		Background(p.accent).
+		Background(p.raised).
+		Border(1, p.rule).
+		Radius(presentation.RadiusField).
+		Transition(presentation.HoverTransition).
 		Center().
 		Cursor(ui.CursorPointer)
+	b = presentation.ControlElevation(b)
 	if b.Pressed() {
-		b.Background(presentation.ColorBrandPressed)
+		b.Background(presentation.ColorActive)
 	} else if b.Hovered() {
-		b.Background(presentation.ColorBrandHover)
+		b.Background(presentation.ColorHover).Border(1, presentation.ColorBrand)
 	}
 	b.Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.onAccent).SingleLine()
+		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
+			presentation.InstrumentDot(c, presentation.ColorBrand)
+			ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(p.ink).SingleLine()
+		})
 	})
 	return b
 }

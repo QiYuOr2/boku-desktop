@@ -156,7 +156,7 @@ func quotaTitle(q quota, observedAt time.Time) string {
 		}
 		parts = append(parts, formatGBRatio(q.usedBytes, q.includedBytes))
 	default:
-		if q.extra && q.windowSeconds <= 0 && q.label != "" {
+		if q.extra && q.label != "" && (q.windowSeconds <= 0 || q.label != "长周期剩余额度") {
 			parts = append(parts, q.label)
 		}
 		if label := windowLabel(q.windowSeconds); label != "" {

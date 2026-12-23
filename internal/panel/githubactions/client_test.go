@@ -30,7 +30,7 @@ func TestClientFetchesUserUsageAndPublicRepos(t *testing.T) {
 				t.Errorf("missing year/month query: %s", r.URL.RawQuery)
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"usageItems":[{"product":"Actions","sku":"Actions Linux","unitType":"Minutes","repositoryName":"boku","grossQuantity":100,"grossAmount":0.6,"netAmount":0}]}`))
+			_, _ = w.Write([]byte(`{"usageItems":[{"product":"Actions","sku":"Actions Linux","unitType":"Minutes","repositoryName":"boku","date":"2026-12-21T00:00:00Z","quantity":100,"pricePerUnit":0.006,"discountAmount":0.6,"grossAmount":0.6,"netAmount":0}]}`))
 		case "/users/octocat/repos":
 			sawRepos = true
 			w.Header().Set("Content-Type", "application/json")

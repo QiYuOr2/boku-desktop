@@ -4,7 +4,36 @@ import (
 	"boku/internal/diary"
 	"context"
 	"strings"
+	"time"
 )
+
+// SyncViewSummary 是看板顶栏等只读视图所需的云同步实时摘要（纯内存读取，不碰磁盘或网络）。
+type SyncViewSummary struct {
+	Configured    bool
+	LoggedIn      bool
+	Syncing       bool
+	PendingCount  int
+	ConflictCount int
+	LastSyncedAt  *time.Time
+	HasError      bool
+}
+
+// SyncSummary 返回当前内存中的云同步状态摘要。
+func (s *State) SyncSummary() SyncViewSummary {
+	if s == nil || s.svc == nil {
+		return SyncViewSummary{}
+	}
+	st := s.sync.status
+	return SyncViewSummary{
+		Configured:    st.Configured,
+		LoggedIn:      st.LoggedIn,
+		Syncing:       s.sync.syncing,
+		PendingCount:  st.PendingCount,
+		ConflictCount: st.ConflictCount,
+		LastSyncedAt:  st.LastSyncedAt,
+		HasError:      s.sync.messageWarn && s.sync.message != "",
+	}
+}
 
 func (s *State) SaveDiarySettings() {
 	if s.svc == nil {
@@ -88,6 +117,9 @@ func (s *State) CompleteLogin() {
 				s.sync.messageWarn = false
 				s.ReloadSyncSettings()
 				s.TriggerAutoSync(true)
+				if s.onSyncTriggered != nil {
+					s.onSyncTriggered()
+				}
 			}
 			s.host.Refresh()
 		})
@@ -103,6 +135,9 @@ func (s *State) CancelLogin() {
 
 func (s *State) SyncNow() {
 	s.runSync(true, true)
+	if s.onSyncTriggered != nil {
+		s.onSyncTriggered()
+	}
 }
 
 // TriggerAutoSync 发起一次静默自动同步；窗口处于编辑态时跳过，避免写作期间高频同步。

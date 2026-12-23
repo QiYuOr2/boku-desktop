@@ -185,15 +185,21 @@ func (s *ViewModel) CacheAvatars() {
 		return
 	}
 	items, _, _, _ := s.service.View()
-	seen := make(map[int64]bool, len(items))
+	uids := s.service.UIDs()
+	seen := make(map[int64]bool, len(items)+len(uids))
+	for _, uid := range uids {
+		if seen[uid] {
+			continue
+		}
+		seen[uid] = true
+		s.CacheAvatar(uid)
+	}
 	for _, item := range items {
 		if seen[item.CreatorID] {
 			continue
 		}
 		seen[item.CreatorID] = true
-		if s != nil {
-			s.CacheAvatar(item.CreatorID)
-		}
+		s.CacheAvatar(item.CreatorID)
 	}
 }
 

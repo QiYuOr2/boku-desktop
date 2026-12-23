@@ -6,30 +6,44 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// 应用的点数度量，遵循 4px 间距栅格与 8–40px 圆角阶梯。
+// 应用的点数度量，全部基于 4px 间距栅格的固定倍数。
 const (
+	// 4px 基础节律令牌。
+	SpaceUnit = 4.0
+	Space1    = 4.0  // 1×4
+	Space2    = 8.0  // 2×4
+	Space3    = 12.0 // 3×4
+	Space4    = 16.0 // 4×4
+	Space5    = 20.0 // 5×4
+	Space6    = 24.0 // 6×4
+
+	// 看板网格垂直节律令牌（4px 固定倍数）：
+	// 单格 64px（默认 12 列下约 69×64px 接近正方形），2 行 = 2×64 + 12 = 140px，
+	// 既保留 14–16px 舒适上下呼吸边距，又避免旧版 154px 的底部空洞。
+	BentoRowUnit = 64.0 // 16×4
+	BentoGap     = 12.0 // 3×4
+
 	// PageEdge 是设置与列表窗口的四周留白。
-	PageEdge = 24.0
-	// SectionGap 是设置页相邻大分区之间的留白（对应视觉稿 .settings-sheet gap: 24px）。
-	SectionGap = 24.0
-	// GroupGap 分隔安静分组标签与其单层卡片面板（对应视觉稿 .s-sec gap: 10px）。
-	GroupGap = 10.0
+	PageEdge = Space6
+	// SectionGap 是设置页相邻大分区之间的留白。
+	SectionGap = Space6
+	// GroupGap 分隔安静分组标签与其单层卡片面板。
+	GroupGap = Space3
 	// RowGap 是一组内相邻行之间的空。
-	RowGap = 12.0
+	RowGap = Space3
 	// FieldGap 是标签与其所指控件之间的空。
-	FieldGap = 8.0
+	FieldGap = Space2
 
 	// 设置面板与设置行内边距（严格 4px 倍数）。
 	SettingRowPadX        = 16.0
 	SettingRowPadY        = 16.0
 	SettingRowPadYCompact = 12.0
 
-	// RadiusPanel 是单层设置分组面板圆角；RadiusCard 是浮窗卡片圆角；
-	// RadiusTile 与 RadiusField 均为 8px（位于 8–40px 阶梯内）。
-	RadiusPanel = 14.0
-	RadiusCard  = 14.0
-	RadiusTile  = 8.0
-	RadiusField = 8.0
+	// 精密硬件仪器圆角阶梯：模块面板 6px，内嵌控件与输入槽 4px。
+	RadiusPanel = 6.0
+	RadiusCard  = 6.0
+	RadiusTile  = 4.0
+	RadiusField = 4.0
 
 	// HeightControl 是每个标准控件共用的高度：输入框、按钮与分段控件在同一行排成一行。
 	HeightControl = 36.0
@@ -38,8 +52,8 @@ const (
 	IconBoxSize   = 24.0
 	IconGlyphSize = 18.0
 
-	// 快捷窗口的区块按视觉稿绘制：内边距 11×13，头部统一 20×20 (r=6) 图标磁贴。
-	QuickEdge     = 13.0
+	// 托盘悬浮窗仪器模块内边距统一 12×14，头部图标 18×18。
+	QuickEdge     = 14.0
 	QuickTop      = 11.0
 	QuickBottom   = 11.0
 	QuickTileSize = 20.0
@@ -150,6 +164,7 @@ func buildTheme(dark bool) *ui.Theme {
 // （滚动条、反色、间距）的起点，不是第二套颜色。
 // 返回只读缓存对象，避免每帧重复分配主题。
 func Theme(dark bool) *ui.Theme {
+	EnsureFonts()
 	themesOnce.Do(func() {
 		lightTheme = buildTheme(false)
 		darkTheme = buildTheme(true)
@@ -168,3 +183,7 @@ func Theme(dark bool) *ui.Theme {
 const UiFontFamily = "\"Geist\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", " +
 	"\"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", " +
 	"\"Noto Sans CJK JP\", \"Noto Sans CJK SC\", \"Yu Gothic\", sans-serif"
+
+// MonoFontFamily 是等宽数字、索引标号与代码读数所用的字体栈：优先内嵌 Geist Mono。
+const MonoFontFamily = "\"Geist Mono\", \"Cascadia Mono\", \"SF Mono\", \"Consolas\", " +
+	"\"PingFang SC\", \"Microsoft YaHei UI\", monospace"

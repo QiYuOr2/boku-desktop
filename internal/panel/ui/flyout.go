@@ -16,7 +16,7 @@ func (s *State) flyoutPanelBody(c *ui.Context, view panel.View) {
 		ui.Column(c).FillWidth().Gap(float32(7)).Children(func() {
 			s.panelHead(c, view, false)
 			if IsQuota(view) {
-				s.quotaBody(c, view, false)
+				s.quotaBody(c, view, false, 0)
 				return
 			}
 			s.cardNumbers(c, view, false)
@@ -27,6 +27,10 @@ func (s *State) flyoutPanelBody(c *ui.Context, view panel.View) {
 		s.flyoutQuotaRow(c, view)
 		return
 	}
+	if IsEnergy(view) {
+		s.flyoutEnergyRow(c, view)
+		return
+	}
 	s.flyoutBalanceRow(c, view)
 }
 
@@ -34,9 +38,15 @@ func (s *State) flyoutBalanceRow(c *ui.Context, view panel.View) {
 	mark := s.providerMark(view.Panel.ProviderID)
 	ui.Column(c).FillWidth().Gap(float32(7)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-				presentation.QuickTile(c, mark)
-				ui.Text(c, shortPanelTitle(view.Panel)).
+			ui.Row(c).AlignItems(ui.Center).Gap(float32(7)).Children(func() {
+				if mark.SVG != nil {
+					ui.Box(c).Size(float32(20), float32(20)).Radius(float32(4)).
+						Background(presentation.ColorField).Border(1, presentation.ColorBorder).Center().Shrink(0).
+						Children(func() {
+							ui.Icon(c, mark.SVG).Size(float32(12), float32(12)).TextColor(presentation.ColorText)
+						})
+				}
+				ui.Text(c, s.shortPanelTitle(view.Panel)).
 					FontSize(presentation.SizeQuickName).
 					FontWeight(600).
 					TextColor(presentation.PanelInk).
@@ -44,7 +54,7 @@ func (s *State) flyoutBalanceRow(c *ui.Context, view panel.View) {
 			})
 			ui.Spacer(c)
 			if len(view.Metrics) > 0 {
-				balanceNumberSized(c, view, view.Metrics[0], float32(17))
+				balanceNumberSized(c, view, view.Metrics[0], float32(18))
 			}
 		})
 		details := orderedBalanceMetrics(view.Metrics)
@@ -57,13 +67,13 @@ func (s *State) flyoutBalanceRow(c *ui.Context, view panel.View) {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, shortMetricLabel(left)+" "+formatMetric(view.Snapshot, left)).
 					FontSize(presentation.SizeQuickTiny).
-					Font("monospace").
+					Font(presentation.MonoFontFamily).
 					TextColor(presentation.PanelFaint).
 					SingleLine()
 				ui.Spacer(c)
 				ui.Text(c, shortMetricLabel(right)+" "+formatMetric(view.Snapshot, right)).
 					FontSize(presentation.SizeQuickTiny).
-					Font("monospace").
+					Font(presentation.MonoFontFamily).
 					TextColor(presentation.PanelFaint).
 					SingleLine()
 			})
@@ -89,34 +99,42 @@ func (s *State) flyoutQuotaRow(c *ui.Context, view panel.View) {
 	ui.Column(c).FillWidth().Gap(float32(5)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(float32(7)).Children(func() {
-				presentation.QuickTile(c, mark)
-				ui.Text(c, shortPanelTitle(view.Panel)).
+				if mark.SVG != nil {
+					ui.Box(c).Size(float32(20), float32(20)).Radius(float32(4)).
+						Background(presentation.ColorField).Border(1, presentation.ColorBorder).Center().Shrink(0).
+						Children(func() {
+							ui.Icon(c, mark.SVG).Size(float32(12), float32(12)).TextColor(presentation.ColorText)
+						})
+				}
+				ui.Text(c, s.shortPanelTitle(view.Panel)).
 					FontSize(presentation.SizeQuickName).
 					FontWeight(600).
 					TextColor(presentation.PanelInk).
 					SingleLine()
 				if plan := Account(view); plan != "" {
-					presentation.KindBadge(c, presentation.ColorMuted, presentation.ColorTextMuted, plan)
+					presentation.IndexTag(c, plan)
 				}
 			})
 			ui.Spacer(c)
-			ui.Text(c, pctText).FontSize(float32(13)).FontWeight(600).Font("monospace").TextColor(presentation.PanelInk).SingleLine().Shrink(0)
+			ui.Text(c, pctText).FontSize(float32(14)).FontWeight(700).Font(presentation.MonoFontFamily).TextColor(presentation.PanelInk).SingleLine().Shrink(0)
 		})
 		if line != "" {
-			ui.Text(c, line).FontSize(float32(10.5)).Font("monospace").TextColor(presentation.PanelFaint).SingleLine()
+			ui.Text(c, compactQuotaLine(line)).FontSize(float32(10)).Font(presentation.MonoFontFamily).TextColor(presentation.PanelFaint).SingleLine()
 		}
 		presentation.ProgressBar(c, used, mark.Bar, pctText, "已用额度")
-		if len(windows) > 1 && windows[1].hasLeft {
-			long := windows[1]
-			longUsed := 100 - long.remaining
-			longPct := strconv.FormatInt(longUsed, 10) + "%"
+		for _, extra := range windows[1:] {
+			if !extra.hasLeft {
+				continue
+			}
+			extraUsed := 100 - extra.remaining
+			extraPct := strconv.FormatInt(extraUsed, 10) + "%"
 			ui.Column(c).FillWidth().Gap(float32(4)).Padding(float32(3), 0, 0, 0).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, quotaTitle(long, view.Snapshot.ObservedAt)).FontSize(float32(10.5)).Font("monospace").TextColor(presentation.PanelFaint).SingleLine()
+					ui.Text(c, quotaTitle(extra, view.Snapshot.ObservedAt)).FontSize(float32(10.5)).Font(presentation.MonoFontFamily).TextColor(presentation.PanelFaint).SingleLine()
 					ui.Spacer(c)
-					ui.Text(c, longPct).FontSize(float32(11)).FontWeight(500).Font("monospace").TextColor(presentation.PanelInk).SingleLine().Shrink(0)
+					ui.Text(c, extraPct).FontSize(float32(11)).FontWeight(600).Font(presentation.MonoFontFamily).TextColor(presentation.PanelInk).SingleLine().Shrink(0)
 				})
-				presentation.ProgressBar(c, longUsed, mark.Bar, longPct, "长周期已用额度")
+				presentation.ProgressBar(c, extraUsed, presentation.ColorText, extraPct, "附加周期已用额度")
 			})
 		}
 		if view.Err != nil {
@@ -128,19 +146,13 @@ func (s *State) flyoutQuotaRow(c *ui.Context, view panel.View) {
 	})
 }
 
-func shortPanelTitle(p domain.Panel) string {
-	switch p.ProviderID {
-	case "deepseek":
-		return "DeepSeek"
-	case "codex":
-		return "Codex"
-	case "grok":
-		return "Grok"
-	case "github_actions":
-		return "GitHub Actions"
-	default:
-		return p.Title
+func (s *State) shortPanelTitle(p domain.Panel) string {
+	if s != nil {
+		if meta, ok := s.meta[p.ProviderID]; ok && meta.ShortTitle != "" {
+			return meta.ShortTitle
+		}
 	}
+	return p.Title
 }
 
 func shortMetricLabel(m domain.Metric) string {

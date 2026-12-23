@@ -30,30 +30,30 @@ type diaryPalette struct {
 func paletteFor(dark bool) diaryPalette {
 	if dark {
 		return diaryPalette{
-			paper:      ui.Hex("#141416"),
-			raised:     ui.Hex("#1C1C1F"),
-			sidebar:    ui.Hex("#18181B"),
-			rule:       ui.Hex("#2C2C30"),
-			ink:        ui.Hex("#EDEDEE"),
-			secondary:  ui.Hex("#A1A1AA"),
-			faint:      ui.Hex("#71717A"),
-			chipFill:   ui.Hex("#242428"),
-			hover:      ui.Hex("#242428"),
+			paper:      ui.Hex("#111215"),
+			raised:     ui.Hex("#181A1E"),
+			sidebar:    ui.Hex("#0D0E11"),
+			rule:       ui.Hex("#2B2E36"),
+			ink:        ui.Hex("#F3F4F6"),
+			secondary:  ui.Hex("#949BA8"),
+			faint:      ui.Hex("#6B7280"),
+			chipFill:   ui.Hex("#202329"),
+			hover:      ui.Hex("#272B33"),
 			selectedBg: presentation.ColorBrandTintStrong,
 			accent:     presentation.ColorBrand,
 			onAccent:   presentation.ColorOnBrand,
 		}
 	}
 	return diaryPalette{
-		paper:      ui.Hex("#FAF9F7"),
+		paper:      ui.Hex("#F1F2F4"),
 		raised:     ui.Hex("#FFFFFF"),
-		sidebar:    ui.Hex("#F5F4F1"),
-		rule:       ui.Hex("#E7E5E4"),
-		ink:        ui.Hex("#292524"),
-		secondary:  ui.Hex("#78716C"),
-		faint:      ui.Hex("#A8A29E"),
-		chipFill:   ui.Hex("#F5F5F4"),
-		hover:      ui.Hex("#F0EFEA"),
+		sidebar:    ui.Hex("#E8EAEE"),
+		rule:       ui.Hex("#D6DAE2"),
+		ink:        ui.Hex("#16181D"),
+		secondary:  ui.Hex("#666D7A"),
+		faint:      ui.Hex("#8B92A0"),
+		chipFill:   ui.Hex("#ECEEF2"),
+		hover:      ui.Hex("#E2E5EB"),
 		selectedBg: presentation.ColorBrandTintStrong,
 		accent:     presentation.ColorBrand,
 		onAccent:   presentation.ColorOnBrand,
@@ -193,7 +193,7 @@ func renderStyleTagBlock(c *ui.Context, d *parser.Document, i int, dark bool) bo
 				Color:         col,
 			}
 			if r.Code {
-				span.Font = "monospace"
+				span.Font = presentation.MonoFontFamily
 				span.Background = p.chipFill
 				span.Radius = 3
 			}

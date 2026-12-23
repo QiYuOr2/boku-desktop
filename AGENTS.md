@@ -25,6 +25,7 @@ internal/domain            实体、值对象、端口接口、错误码、Clock
 internal/kit               纯函数（金额、文本、语言、脱敏、二维码解码）。只依赖 domain
 internal/platform          外部世界适配：httpc / sysclip / selection / atomicfile / loopback
 internal/contract/<厂商>    厂商身份常量：providerId、凭据 key、申请页
+pkg/bilibiliclient         零依赖 Bilibili 公开 Web API 通用请求库（仅使用 Go 标准库）
         ↑
 internal/panel             功能：面板（服务 + 注册表 + 每个厂商一棵子树）
 internal/clipboard         功能：剪贴板历史（服务 + 轮询 + 历史与图片存储）

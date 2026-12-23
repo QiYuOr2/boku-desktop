@@ -1,0 +1,23 @@
+{
+  "status": "applied",
+  "snapshot": {
+    "panelId": "0198a1b2-0000-7000-8000-000000000004",
+    "providerId": "smartenergy",
+    "observedAt": "2026-11-20T14:00:00Z",
+    "status": "ok",
+    "observations": [
+      {
+        "metricKey": "remainingKwhHundredths",
+        "kind": "number",
+        "number": 4250,
+        "observedAt": "2026-11-20T14:00:00Z"
+      },
+      {
+        "metricKey": "meterName",
+        "kind": "text",
+        "text": "主卧电表",
+        "observedAt": "2026-11-20T14:00:00Z"
+      }
+    ]
+  }
+}

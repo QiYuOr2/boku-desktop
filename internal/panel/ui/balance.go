@@ -124,28 +124,7 @@ func balancePrimaryShare(view panel.View) (int64, bool) {
 }
 
 func balanceRatioBar(c *ui.Context, primaryPct int64, primaryColor ui.Color) {
-	ui.Row(c).
-		FillWidth().
-		Height(float32(presentation.BarHeight)).
-		Radius(999).
-		Background(presentation.ColorTrack).
-		Gap(float32(2)).
-		Children(func() {
-			if primaryPct > 0 {
-				ui.Box(c).
-					Grow(float32(primaryPct)).
-					FillHeight().
-					Radius(999).
-					Background(primaryColor)
-			}
-			if rem := 100 - primaryPct; rem > 0 {
-				ui.Box(c).
-					Grow(float32(rem)).
-					FillHeight().
-					Radius(999).
-					Background(presentation.DeepSeekTint)
-			}
-		})
+	presentation.SegmentedRatioBar(c, primaryPct, primaryColor, presentation.PlayBar, "充值余额占比")
 }
 
 func compactMetricPair(c *ui.Context, rows []metricRow, primaryColor ui.Color) {
@@ -153,7 +132,7 @@ func compactMetricPair(c *ui.Context, rows []metricRow, primaryColor ui.Color) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(12)).Children(func() {
 			metricLegendItem(c, primaryColor, rows[0])
 			ui.Spacer(c)
-			metricLegendItem(c, presentation.DeepSeekTint, rows[1])
+			metricLegendItem(c, presentation.PlayBar, rows[1])
 		})
 		return
 	}
@@ -162,9 +141,10 @@ func compactMetricPair(c *ui.Context, rows []metricRow, primaryColor ui.Color) {
 
 func metricLegendItem(c *ui.Context, dot ui.Color, row metricRow) {
 	ui.Row(c).AlignItems(ui.Center).Gap(float32(5)).Children(func() {
-		ui.Box(c).Size(float32(6), float32(6)).Radius(float32(3)).Shrink(0).Background(dot)
+		ui.Box(c).Size(float32(6), float32(6)).Radius(float32(1.5)).Shrink(0).Background(dot)
 		ui.Text(c, row.label+" "+row.value).
-			FontSize(presentation.SizeQuickFine).
+			FontSize(float32(11)).
+			Font(presentation.MonoFontFamily).
 			TextColor(presentation.PanelBody).
 			SingleLine()
 	})
@@ -196,11 +176,16 @@ func balanceNumber(c *ui.Context, view panel.View, headline domain.Metric) {
 
 func balanceNumberSized(c *ui.Context, view panel.View, headline domain.Metric, fontSize float32) {
 	number := formatMetric(view.Snapshot, headline)
+	tracking := float32(-0.6)
+	if fontSize < 22 {
+		tracking = -0.3
+	}
 	if view.UsageURL == "" {
 		ui.Text(c, number).
 			FontSize(fontSize).
-			FontWeight(600).
-			Font("monospace").
+			FontWeight(700).
+			Font(presentation.MonoFontFamily).
+			LetterSpacing(tracking).
 			TextColor(presentation.PanelNumber).
 			SingleLine()
 		return
@@ -212,8 +197,9 @@ func balanceNumberSized(c *ui.Context, view panel.View, headline domain.Metric, 
 	button.Children(func() {
 		text := ui.Text(c, number).
 			FontSize(fontSize).
-			FontWeight(600).
-			Font("monospace").
+			FontWeight(700).
+			Font(presentation.MonoFontFamily).
+			LetterSpacing(tracking).
 			SingleLine()
 		if button.Hovered() || button.Focused() {
 			text.TextColor(presentation.ColorBrand)

@@ -542,7 +542,16 @@ func diaryActionIconBtn(c *ui.Context, key string, mark *ui.SVG, tip string, act
 	}
 	b.Children(func() {
 		if mark != nil {
-			ui.Icon(c, mark).Size(15, 15).TextColor(ink)
+			motion := presentation.IconMotionPop
+			switch {
+			case danger:
+				motion = presentation.IconMotionShake
+			case strings.Contains(key, "back"):
+				motion = presentation.IconMotionNudgeLeft
+			case strings.Contains(key, "edit"):
+				motion = presentation.IconMotionTilt
+			}
+			presentation.AnimatedIcon(c, mark, 15, ink, b.Hovered() || b.Focused(), motion)
 		}
 	})
 	return b

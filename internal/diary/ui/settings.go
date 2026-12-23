@@ -10,8 +10,8 @@ import (
 	"boku/internal/presentation"
 )
 
-// SettingsView 绘制设置窗口中的「日记」一节：默认位置/天气、云同步服务配置、账号登录、
-// 设备管理与冲突处理。
+// SettingsView 绘制设置窗口中的「日记」一节：仅保留日记自身的默认地点与天气配置；
+// 云同步已独立为顶级「云同步」设置页（SyncSettingsView）。
 func (s *State) SettingsView(c *ui.Context, head *ui.Handle) {
 	presentation.Inset(c, func() {
 		presentation.Stacked(c, presentation.GroupGap, func() {
@@ -56,10 +56,48 @@ func (s *State) SettingsView(c *ui.Context, head *ui.Handle) {
 						})
 					}
 				})
-			})
 
-			// 2. 云同步服务端配置（保存在 settings.json，不硬编码进源码）。
-			presentation.SettingsGroup(c, "云同步服务", func() {
+				presentation.SettingsDivider(c)
+
+				presentation.SettingsRowCompact(c, func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(presentation.RowGap).Children(func() {
+						if presentation.DesignButton(c, "保存配置", presentation.ButtonPrimary).Clicked() {
+							s.SaveDiarySettings()
+						}
+						if s.sync.settingsMsg != "" {
+							kind := presentation.NoteSuccess
+							if s.sync.settingsWarn {
+								kind = presentation.NoteWarning
+							}
+							presentation.Notice(c, kind, s.sync.settingsMsg)
+						}
+					})
+				})
+			})
+		})
+	})
+}
+
+// SyncSettingsView 绘制设置窗口中独立的「云同步」一节（覆盖日记、面板快照与游戏时长同步）。
+func (s *State) SyncSettingsView(c *ui.Context, head *ui.Handle, mark *ui.SVG) {
+	if mark == nil {
+		mark = s.mark
+	}
+	presentation.Inset(c, func() {
+		presentation.Stacked(c, presentation.GroupGap, func() {
+			presentation.SectionHead(c, head, mark, presentation.ColorTextMuted, "云同步", "")
+
+			if s.svc == nil {
+				presentation.SettingsPanel(c, func() {
+					presentation.SettingsRow(c, func() {
+						presentation.Notice(c, presentation.NoteWarning, "本地同步存储不可用，无法配置云同步。")
+					})
+				})
+				return
+			}
+
+			// 1. 云同步服务端配置（保存在 settings.json，不硬编码进源码）。
+			presentation.SettingsGroup(c, "同步服务", func() {
 				presentation.SettingsRow(c, func() {
 					ui.Text(c, "同步服务地址").FontSize(presentation.SizeBody).FontWeight(500).TextColor(presentation.ColorText).SingleLine()
 					presentation.InputFrame(c, ui.TextInput(c, &s.sync.draftSettings.SyncEndpoint).
@@ -79,7 +117,7 @@ func (s *State) SettingsView(c *ui.Context, head *ui.Handle) {
 				})
 			})
 
-			// 3. 云同步账号、设备与冲突。
+			// 2. 云同步账号、设备与冲突。
 			s.syncAccountSection(c)
 		})
 	})
@@ -87,7 +125,7 @@ func (s *State) SettingsView(c *ui.Context, head *ui.Handle) {
 
 func (s *State) syncAccountSection(c *ui.Context) {
 	st := s.sync.status
-	presentation.SettingsGroup(c, "云同步账号", func() {
+	presentation.SettingsGroup(c, "同步账号", func() {
 		if !st.Configured {
 			presentation.SettingsRow(c, func() {
 				presentation.Notice(c, presentation.NotePlain, "保存上方的同步服务地址后即可登录同步。")
@@ -202,7 +240,7 @@ func (s *State) syncLoggedInPanel(c *ui.Context, st diary.SyncStatus) {
 			logoutLabel := "退出登录"
 			logoutTone := presentation.ButtonSecondary
 			if s.sync.confirmLogout {
-				logoutLabel = "确认退出（保留本地日记）"
+				logoutLabel = "确认退出（保留本地数据）"
 				logoutTone = presentation.ButtonWarning
 			}
 			if presentation.DesignButton(c, logoutLabel, logoutTone).Clicked() && !s.sync.busy {

@@ -145,6 +145,7 @@ func (c *SyncClient) Pull(ctx context.Context, credential, cursor string, limit 
 	}
 	q := url.Values{}
 	q.Set("limit", strconv.Itoa(limit))
+	q.Set("entityType", EntityDiaryEntry)
 	if cursor != "" {
 		q.Set("cursor", cursor)
 	}

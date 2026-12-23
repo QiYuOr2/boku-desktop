@@ -1,0 +1,4 @@
+{
+  "status": "ERROR",
+  "error": "Please verify your account to continue: https://accounts.google.com/v3/signin/continue?plt=abc&continue=https%3A%2F%2Fdevelopers.google.com%2Fgemini-code-assist%2Fauth%2Fauth_success_gemini"
+}

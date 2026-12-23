@@ -20,14 +20,23 @@ type Service interface {
 	Notifications() (bool, bool)
 	Configure(context.Context, bool, []int64, int, int, bool, bool) error
 	View() ([]domain.FollowedUpdate, time.Time, bool, error)
+	Creator(int64) (domain.FollowedCreator, bool)
+	EnsureProfiles(context.Context, []int64) error
 	Refresh(context.Context) error
 	RefreshIfNeeded(context.Context) error
 	Avatar(int64) []byte
 }
 
+type creatorNoticeState struct {
+	seenDynamicURLs map[string]struct{}
+	lastDynamicAt   time.Time
+	lastLiveKey     string
+}
+
 type ViewModel struct {
 	service                                                      Service
 	avatars                                                      map[int64]*ui.Bitmap
+	noticed                                                      map[int64]*creatorNoticeState
 	design                                                       presentation.ReadingDesign
 	host                                                         presentation.Host
 	bilibiliUIDInput, bilibiliRefreshInput, bilibiliDynamicInput string

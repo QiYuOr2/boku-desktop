@@ -1,7 +1,11 @@
 package bilibili
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -183,18 +187,47 @@ func TestServiceRestoresFromTheRecord(t *testing.T) {
 	}
 }
 
-func TestRefreshWritesTheRecord(t *testing.T) {
-	f := newFeedServer(t)
-	f.feeds = map[string]string{"1": feedJSON(itemJSON("1", "DYNAMIC_TYPE_AV", 1, "UP", "", 1700000000, "", "BV1", "新视频"))}
+func TestCachePersistsAndRestoresAvatarsAcrossRestarts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bilibili_followed.json")
+	at := time.Unix(1700000000, 0).UTC()
+
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.NRGBA{R: 251, G: 114, B: 153, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	avatarBytes := buf.Bytes()
+
+	cache := NewCache(path)
+	if err := cache.SaveWithAvatars([]domain.FollowedUpdate{sampleRow(1, false, at)}, map[int64][]byte{1: avatarBytes}, at); err != nil {
+		t.Fatal(err)
+	}
+
 	section := NewSection()
-	section.Set(Settings{Enabled: true, UIDs: []int64{1}, DynamicCount: 1})
+	section.Set(Settings{Enabled: true, UIDs: []int64{1}})
 	service, err := NewWithCache(httpc.New(httpc.Options{}), section, nil, NewCache(path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	service.now = func() time.Time { return time.Unix(1800000000, 0) }
-	service.session.now = service.now
+	if got := service.Avatar(1); !bytes.Equal(got, avatarBytes) {
+		t.Fatalf("restored avatar = %d bytes, want %d bytes", len(got), len(avatarBytes))
+	}
+
+	// 取消关注后 Forget 必须同时移除该 UP 的头像。
+	if err := cache.Forget(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, avatars, _, ok := cache.LoadWithAvatars([]int64{1}); ok || len(avatars) != 0 {
+		t.Fatalf("expected forgotten cache to be empty, ok=%v avatars=%d", ok, len(avatars))
+	}
+}
+
+func TestRefreshWritesTheRecord(t *testing.T) {
+	f := newFeedServer(t)
+	f.feeds = map[string]string{"1": feedJSON(itemJSON("1", "DYNAMIC_TYPE_AV", 1, "UP", "", 1700000000, "", "BV1", "新视频"))}
+	path := filepath.Join(t.TempDir(), "bilibili_followed.json")
+	service := newTestServiceWithCache(t, f, Settings{Enabled: true, UIDs: []int64{1}, DynamicCount: 1}, NewCache(path))
 	if err := service.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}

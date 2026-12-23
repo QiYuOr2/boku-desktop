@@ -1,6 +1,10 @@
 package app
 
-import "testing"
+import (
+	"testing"
+
+	"boku/internal/preferences"
+)
 
 func TestDashboardClipboardLimitAdaptsToCardHeight(t *testing.T) {
 	cases := []struct {
@@ -11,6 +15,7 @@ func TestDashboardClipboardLimitAdaptsToCardHeight(t *testing.T) {
 		{name: "fallback_zero", h: 0, want: bentoClipFallback},
 		{name: "fallback_negative", h: -20, want: bentoClipFallback},
 		{name: "tiny_clamps_to_one", h: 64, want: 1},
+		{name: "row_span_2", h: 2*bentoCellHeight + bentoGap, want: 2},
 		{name: "row_span_3", h: 3*bentoCellHeight + 2*bentoGap, want: 5},
 		{name: "row_span_4", h: 4*bentoCellHeight + 3*bentoGap, want: 7},
 		{name: "row_span_5", h: 5*bentoCellHeight + 4*bentoGap, want: 9},
@@ -22,6 +27,35 @@ func TestDashboardClipboardLimitAdaptsToCardHeight(t *testing.T) {
 				t.Fatalf("dashboardClipboardLimit(%v) = %d, want %d", tc.h, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSnapDashboardResizeClampsAxesAndBounds(t *testing.T) {
+	cellW := float32(69.33)
+	stepX := cellW + bentoGap
+	stepY := bentoCellHeight + bentoGap
+
+	item := preferences.DashboardItem{ID: preferences.DashboardBlockClipboard, Col: 2, Row: 0, ColSpan: 6, RowSpan: 3}
+
+	// 仅拖右边缘：宽度 +2 列，高度不变。
+	c, r := snapDashboardResize(item, resizeAxisE, 2*stepX, 3*stepY, cellW)
+	if c != 8 || r != 3 {
+		t.Fatalf("axis E got %d×%d, want 3×8", r, c)
+	}
+	// 仅拖下边缘：高度 -1 行（允许缩至 2 行），宽度不变。
+	c, r = snapDashboardResize(item, resizeAxisS, 3*stepX, -1*stepY, cellW)
+	if c != 6 || r != 2 {
+		t.Fatalf("axis S got %d×%d, want 2×6", r, c)
+	}
+	// 拖右下角超右边界：Col=2 时最大列跨度为 12-2=10。
+	c, r = snapDashboardResize(item, resizeAxisSE, 9*stepX, 2*stepY, cellW)
+	if c != 10 || r != 5 {
+		t.Fatalf("axis SE clamp right edge got %d×%d, want 5×10", r, c)
+	}
+	// 拖到极小值：钳制到模块最小宽高（剪贴板 2×3）。
+	c, r = snapDashboardResize(item, resizeAxisSE, -10*stepX, -10*stepY, cellW)
+	if c != 3 || r != 2 {
+		t.Fatalf("axis SE clamp min got %d×%d, want 2×3", r, c)
 	}
 }
 

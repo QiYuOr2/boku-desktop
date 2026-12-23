@@ -124,18 +124,25 @@ func (s *LayoutState) moveQuickBlockToEnd(id string) {
 	s.host.Refresh()
 }
 
+// LayoutBlockMeta 声明悬浮窗布局管理器中单个区块的标题、副标题与图标样式。
+type LayoutBlockMeta struct {
+	Title    string
+	Subtitle string
+	Mark     presentation.PanelMark
+}
+
 type LayoutState struct {
 	layout                                    *preferences.QuickWindowLayout
 	store                                     preferences.LayoutStore
 	host                                      presentation.Host
 	layoutStatus                              string
 	layoutMark, eyeMark, eyeOffMark, gripMark *ui.SVG
-	marks                                     map[string]presentation.PanelMark
+	blocks                                    map[string]LayoutBlockMeta
 	offer                                     func(string) bool
 }
 
-func NewLayout(layout *preferences.QuickWindowLayout, store preferences.LayoutStore, host presentation.Host, layoutMark, eye, eyeOff, grip *ui.SVG, marks map[string]presentation.PanelMark) *LayoutState {
-	return &LayoutState{layout: layout, store: store, host: host, layoutMark: layoutMark, eyeMark: eye, eyeOffMark: eyeOff, gripMark: grip, marks: marks}
+func NewLayout(layout *preferences.QuickWindowLayout, store preferences.LayoutStore, host presentation.Host, layoutMark, eye, eyeOff, grip *ui.SVG, blocks map[string]LayoutBlockMeta) *LayoutState {
+	return &LayoutState{layout: layout, store: store, host: host, layoutMark: layoutMark, eyeMark: eye, eyeOffMark: eyeOff, gripMark: grip, blocks: blocks}
 }
 
 // 过滤掉本系统无法展示的区块；offer 为 nil 时展示全部。
@@ -146,39 +153,17 @@ func (s *LayoutState) SetOffer(offer func(string) bool) {
 }
 
 func (s *LayoutState) entries() []quickLayoutEntry {
-	entries := make([]quickLayoutEntry, 0, 6)
+	entries := make([]quickLayoutEntry, 0, len(s.blocks))
 	for _, id := range s.layout.Order() {
 		if s.offer != nil && !s.offer(id) {
 			continue
 		}
-		var title, subtitle string
-		mark := s.marks[id]
-		switch id {
-		case "deepseek":
-			title, subtitle = "DeepSeek 额度", "API 余额"
-		case "codex":
-			title, subtitle = "Codex 额度", "本机账号用量"
-			mark.Tile, mark.Ink = presentation.CodexTile, presentation.CodexInk
-		case "grok":
-			title, subtitle = "Grok 额度", "订阅额度"
-			mark.Tile, mark.Ink = presentation.CodexTile, presentation.CodexInk
-		case "github_actions":
-			title, subtitle = "GitHub Actions", "月度分钟数额度"
-			mark.Tile, mark.Ink = presentation.CodexTile, presentation.CodexInk
-		case "anime":
-			title, subtitle = "动画更新", "Bangumi 今日放送"
-			mark.Tile, mark.Ink = presentation.AnimeAccent.Tint, presentation.AnimeAccent.Ink
-		case "bilibili":
-			title, subtitle = "B站 UP 监听", "关注主播动态 / 开播"
-			mark.Tile, mark.Ink = presentation.BilibiliAccent.Tint, presentation.BilibiliAccent.Ink
-		case "playtime":
-			title, subtitle = "游戏时长", "本机 Steam 会话"
-			mark.Tile, mark.Ink = presentation.SteamTile, presentation.SteamInk
-		case "clipboard":
-			title, subtitle = "剪贴板", "最近一条剪贴板预览"
-			mark.Tile, mark.Ink = presentation.ColorMuted, presentation.ColorTextMuted
+		meta := s.blocks[id]
+		title := meta.Title
+		if title == "" {
+			title = id
 		}
-		entries = append(entries, quickLayoutEntry{id: id, title: title, subtitle: subtitle, mark: mark})
+		entries = append(entries, quickLayoutEntry{id: id, title: title, subtitle: meta.Subtitle, mark: meta.Mark})
 	}
 	return entries
 }

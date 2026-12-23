@@ -27,7 +27,7 @@ func WindowCaptionControls(c *ui.Context, icons WindowCaptionIcons, actions Wind
 				ui.Box(c).Width(float32(1)).Height(float32(18)).Background(ColorBorder)
 			})
 		}
-		if captionButton(c, "win-min", "最小化", icons.Minimize, 13, false) && actions.OnMinimize != nil {
+		if captionButton(c, "win-min", "最小化", icons.Minimize, 13, false, IconMotionNudgeDown) && actions.OnMinimize != nil {
 			actions.OnMinimize()
 		}
 		maxIcon := icons.Maximize
@@ -38,24 +38,25 @@ func WindowCaptionControls(c *ui.Context, icons WindowCaptionIcons, actions Wind
 			maxLabel = "还原"
 			maxSize = 13
 		}
-		if captionButton(c, "win-max", maxLabel, maxIcon, maxSize, false) && actions.OnToggleMaximize != nil {
+		if captionButton(c, "win-max", maxLabel, maxIcon, maxSize, false, IconMotionPop) && actions.OnToggleMaximize != nil {
 			actions.OnToggleMaximize()
 		}
-		if captionButton(c, "win-close", "关闭", icons.Close, 13, true) && actions.OnClose != nil {
+		if captionButton(c, "win-close", "关闭", icons.Close, 13, true, IconMotionClose) && actions.OnClose != nil {
 			actions.OnClose()
 		}
 	})
 }
 
-func captionButton(c *ui.Context, key, label string, icon *ui.SVG, iconSize float32, destructive bool) bool {
+func captionButton(c *ui.Context, key, label string, icon *ui.SVG, iconSize float32, destructive bool, motion IconMotion) bool {
 	c.Key(key)
 	btn := ui.ButtonBase(c).
 		Label(label).
 		Tooltip(label).
-		Size(float32(32), float32(28)).
+		Size(float32(30), float32(26)).
 		Shrink(0).
-		Radius(float32(6)).
+		Radius(float32(4)).
 		Background(ui.Transparent).
+		Transition(HoverTransition).
 		Center().
 		Cursor(ui.CursorPointer)
 	ink := ColorTextMuted
@@ -75,7 +76,7 @@ func captionButton(c *ui.Context, key, label string, icon *ui.SVG, iconSize floa
 	}
 	btn.Children(func() {
 		if icon != nil {
-			ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(ink)
+			AnimatedIcon(c, icon, iconSize, ink, btn.Hovered() || btn.Focused(), motion)
 		}
 	})
 	return btn.Clicked()

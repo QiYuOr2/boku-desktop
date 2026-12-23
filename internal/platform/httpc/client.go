@@ -98,6 +98,14 @@ func ProxyTransport() *http.Transport {
 	return transport
 }
 
+// StandardClient 返回底层携带系统代理策略的 *http.Client，供零依赖第三方请求库复用。
+func (c *Client) StandardClient() *http.Client {
+	if c == nil || c.http == nil {
+		return &http.Client{Transport: ProxyTransport()}
+	}
+	return c.http
+}
+
 // GetJSON 请求一个 JSON 文档。
 func (c *Client) GetJSON(ctx context.Context, endpoint string, headers map[string]string) (domain.FetchResult, error) {
 	return c.do(ctx, http.MethodGet, endpoint, headers, nil, RequestOptions{})

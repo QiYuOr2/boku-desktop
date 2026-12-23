@@ -3,6 +3,7 @@ package ui
 import (
 	"boku/internal/domain"
 	"boku/internal/presentation"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -84,7 +85,6 @@ func (s *ViewModel) renderList(c *ui.Context, items []domain.EpisodeRelease, loa
 
 func (s *ViewModel) renderHeader(c *ui.Context, heading string, updates []SubjectUpdate, rawCount int, loading bool, err error, now time.Time) {
 	_ = rawCount
-	_ = err
 	todayCount := 0
 	for _, update := range updates {
 		if _, isToday := ScheduleLabel(update.AirDate, now); isToday {
@@ -110,7 +110,37 @@ func (s *ViewModel) renderHeader(c *ui.Context, heading string, updates []Subjec
 		})
 		ui.Spacer(c)
 		ui.Row(c).AlignItems(ui.Center).Gap(float32(6)).Children(func() {
-			if loading {
+			// 已有今日缓存但刷新失败时，仅在顶栏用低存在感圆点 + 短标签提示，不再在正文拉出刺眼红字条。
+			if err != nil && len(updates) > 0 && !loading {
+				statusLabel := animeCompactErrLabel(err)
+				tip := s.design.FriendlyError(err) + "（已显示今日缓存，点击重试）"
+				pill := ui.ButtonBase(c).
+					Label(statusLabel).
+					Tooltip(tip).
+					Radius(float32(4)).
+					Padding(float32(2), float32(6)).
+					AlignItems(ui.Center).
+					Gap(float32(4)).
+					Cursor(ui.CursorPointer)
+				if pill.Hovered() || pill.Focused() {
+					pill = pill.Background(presentation.ColorHover)
+				}
+				pill.Children(func() {
+					presentation.InstrumentDot(c, presentation.ColorWarning)
+					ui.Text(c, statusLabel).
+						FontSize(s.design.SizeQuickTiny).
+						TextColor(presentation.ColorTextFaint).
+						SingleLine()
+				})
+				if pill.Clicked() {
+					s.RefreshAsync(true)
+				}
+			}
+			if s.design.RefreshButton != nil {
+				if btn := s.design.RefreshButton(c, loading, err != nil); btn.Clicked() && !loading {
+					s.RefreshAsync(true)
+				}
+			} else if loading {
 				ui.Spinner(c)
 			}
 			ui.Box(c).Background(badgeBg).Radius(float32(6)).Padding(float32(2), float32(7)).Children(func() {
@@ -120,10 +150,32 @@ func (s *ViewModel) renderHeader(c *ui.Context, heading string, updates []Subjec
 	})
 }
 
+func animeCompactErrLabel(err error) string {
+	switch {
+	case errors.Is(err, domain.ErrProviderTimeout):
+		return "连接超时"
+	case errors.Is(err, domain.ErrProviderUnavailable):
+		return "暂不可用"
+	default:
+		return "刷新失败"
+	}
+}
+
 func (s *ViewModel) renderBody(c *ui.Context, updates []SubjectUpdate, loading bool, err error, showEmpty bool, showDate bool, edgePad float32, now time.Time) {
-	if err != nil {
-		ui.Column(c).FillWidth().Padding(float32(10), edgePad).Children(func() {
-			s.design.Notice(c, true, s.design.FriendlyError(err))
+	if err != nil && len(updates) == 0 {
+		// 冷启动无缓存数据且失败时，采用柔和中性单行提示 + 右侧静默重试，不用大块刺眼红字。
+		ui.Row(c).FillWidth().Padding(float32(12), edgePad).AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+			presentation.InstrumentDot(c, presentation.ColorWarning)
+			ui.Text(c, animeCompactErrLabel(err)).
+				FontSize(s.design.SizeQuickFine).
+				TextColor(presentation.ColorTextMuted).
+				Tooltip(s.design.FriendlyError(err)).
+				SingleLine().
+				Grow(1).
+				MinWidth(0)
+			if presentation.TextAction(c, "重试", presentation.ColorTextMuted).Shrink(0).Clicked() && !loading {
+				s.RefreshAsync(true)
+			}
 		})
 	}
 	if len(updates) == 0 && showEmpty && !loading && err == nil {

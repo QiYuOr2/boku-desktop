@@ -65,17 +65,32 @@ func (s *State) PageViewWithCaption(c *ui.Context, caption func(*ui.Context)) {
 			}
 			ui.Column(c).FillHeight().Grow(1).Background(p.paper).Children(func() {
 				if hasCaption {
-					ui.Row(c).
+					query := strings.TrimSpace(s.searchQuery)
+					showTimelineFilter := s.svc != nil && s.mode == modeTimeline && (s.filterByDate || query != "")
+					barHeight := float32(36)
+					barPadTop := float32(4)
+					if showTimelineFilter {
+						barHeight = 48
+						barPadTop = 0
+					}
+					topBar := ui.Row(c).
 						FillWidth().
-						Height(36).
+						Height(barHeight).
 						Shrink(0).
-						Padding(4, 12, 0, 16).
+						Padding(barPadTop, 14, 0, 28).
 						AlignItems(ui.Center).
-						DragWindow().
-						Children(func() {
-							ui.Spacer(c)
-							caption(c)
-						})
+						Gap(10).
+						DragWindow()
+					if showTimelineFilter {
+						topBar.BorderWidth(0, 0, 1, 0).BorderColor(p.rule)
+					}
+					topBar.Children(func() {
+						if showTimelineFilter {
+							s.timelineFilterControls(c, p, s.today(), query)
+						}
+						ui.Spacer(c)
+						caption(c)
+					})
 				}
 				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 					if s.svc == nil {
@@ -130,8 +145,11 @@ func (s *State) sidebarView(c *ui.Context, p diaryPalette, compactTop bool) {
 			}
 			headerRow.Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "日记").FontSize(18).FontWeight(600).TextColor(p.ink).SingleLine()
-					ui.Text(c, today.DisplayMonthDay()).FontSize(11.5).TextColor(p.secondary).SingleLine()
+					ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
+						presentation.IndexTag(c, "02")
+						ui.Text(c, "日记").FontSize(16).FontWeight(600).TextColor(p.ink).SingleLine()
+					})
+					ui.Text(c, today.DisplayMonthDay()).FontSize(11).Font(presentation.MonoFontFamily).TextColor(p.secondary).SingleLine()
 				})
 				if s.sync.status.LoggedIn && s.syncMark != nil {
 					label := "同步"
@@ -173,7 +191,7 @@ func (s *State) sidebarView(c *ui.Context, p diaryPalette, compactTop bool) {
 			ui.Row(c).FillWidth().
 				Height(34).
 				Padding(0, 10).
-				Radius(8).
+				Radius(presentation.RadiusField).
 				Background(p.raised).
 				Border(1, p.rule).
 				AlignItems(ui.Center).
@@ -204,10 +222,10 @@ func (s *State) sidebarView(c *ui.Context, p diaryPalette, compactTop bool) {
 }
 
 func (s *State) calendarCardView(c *ui.Context, p diaryPalette, today diary.DateKey) {
-	ui.Column(c).FillWidth().
+	presentation.CardSurface(ui.Column(c).FillWidth().
 		Background(p.raised).
 		Border(1, p.rule).
-		Radius(10).
+		Radius(presentation.RadiusPanel)).
 		Padding(12, 10, 10, 10).
 		Gap(8).
 		Children(func() {
@@ -333,13 +351,17 @@ func (s *State) syncFooterView(c *ui.Context, p diaryPalette) {
 		AlignItems(ui.Center).
 		Gap(6).
 		Children(func() {
+			openSync := s.openSyncSettings
+			if openSync == nil {
+				openSync = s.openSettings
+			}
 			if !st.LoggedIn {
 				label := "云同步未开启"
 				if st.Configured {
 					label = "登录云同步"
 				}
-				if presentation.TextAction(c, label, p.secondary).Clicked() && s.openSettings != nil {
-					s.openSettings()
+				if presentation.TextAction(c, label, p.secondary).Clicked() && openSync != nil {
+					openSync()
 				}
 				return
 			}
@@ -363,8 +385,8 @@ func (s *State) syncFooterView(c *ui.Context, p diaryPalette) {
 				ui.Text(c, text).FontSize(11.5).TextColor(p.secondary).SingleLine()
 			})
 			if btn.Clicked() {
-				if st.ConflictCount > 0 && s.openSettings != nil {
-					s.openSettings()
+				if st.ConflictCount > 0 && openSync != nil {
+					openSync()
 				} else if !s.sync.syncing {
 					s.SyncNow()
 				}
@@ -372,39 +394,47 @@ func (s *State) syncFooterView(c *ui.Context, p diaryPalette) {
 		})
 }
 
+func (s *State) timelineFilterControls(c *ui.Context, p diaryPalette, today diary.DateKey, query string) {
+	heading := s.selectedDate.DisplayMonthDay()
+	if s.selectedDate == today || s.selectedDate == today.AddDays(-1) {
+		heading = s.selectedDate.DisplayHeading(today) + " · " + s.selectedDate.DisplayMonthDay()
+	}
+	if query != "" {
+		heading = fmt.Sprintf("搜索“%s” · %d 篇", query, len(s.entries))
+	}
+	ui.Text(c, heading).FontSize(14).FontWeight(600).TextColor(p.ink).SingleLine().Shrink(0)
+	if query != "" {
+		if presentation.TextAction(c, "清除搜索", p.secondary).Clicked() {
+			s.ClearSearch()
+		}
+	} else if s.filterByDate {
+		if presentation.TextAction(c, "显示全部", p.secondary).Clicked() {
+			s.ClearDateFilter()
+		}
+	}
+}
+
 func (s *State) timelineView(c *ui.Context, p diaryPalette, compactTop bool) {
 	today := s.today()
-	filterTop := float32(14)
-	listTop := float32(24)
+	listTop := float32(20)
 	if compactTop {
-		filterTop = 6
-		listTop = 8
+		listTop = 14
 	}
 	ui.Column(c).Fill().Children(func() {
-		// 顶部筛选条（仅在按天筛选或搜索时显示）。
+		// 非自绘标题栏模式下保留顶部筛选条（日期与「显示全部」紧邻左排）；
+		// 自绘标题栏模式下已上移至顶部标题栏同行显示。
 		query := strings.TrimSpace(s.searchQuery)
-		if s.filterByDate || query != "" {
+		if !compactTop && (s.filterByDate || query != "") {
 			ui.Row(c).FillWidth().Shrink(0).
-				Padding(filterTop, 28, 12, 28).
+				Height(48).
+				Padding(0, 28, 0, 28).
 				BorderWidth(0, 0, 1, 0).
 				BorderColor(p.rule).
 				AlignItems(ui.Center).
 				Gap(10).
 				Children(func() {
-					heading := s.selectedDate.DisplayHeading(today) + " · " + s.selectedDate.DisplayMonthDay()
-					if query != "" {
-						heading = fmt.Sprintf("搜索“%s” · %d 篇", query, len(s.entries))
-					}
-					ui.Text(c, heading).FontSize(14).FontWeight(600).TextColor(p.ink).SingleLine().Grow(1)
-					if query != "" {
-						if presentation.TextAction(c, "清除搜索", p.secondary).Clicked() {
-							s.ClearSearch()
-						}
-					} else if s.filterByDate {
-						if presentation.TextAction(c, "显示全部", p.secondary).Clicked() {
-							s.ClearDateFilter()
-						}
-					}
+					s.timelineFilterControls(c, p, today, query)
+					ui.Spacer(c)
 				})
 		}
 
@@ -500,9 +530,9 @@ func (s *State) dayGroupView(c *ui.Context, p diaryPalette, g dayGroup, today di
 			if g.date == today {
 				dayCol = p.accent
 			}
-			ui.Text(c, fmt.Sprintf("%02d", g.date.Day)).FontSize(20).FontWeight(600).TextColor(dayCol).SingleLine()
+			ui.Text(c, fmt.Sprintf("%02d", g.date.Day)).FontSize(22).FontWeight(700).Font(presentation.MonoFontFamily).TextColor(dayCol).SingleLine()
 			ui.Text(c, g.date.ShortWeekdayZH()).FontSize(10.5).TextColor(p.secondary).SingleLine()
-			ui.Text(c, fmt.Sprintf("%d月", g.date.Month)).FontSize(10).TextColor(p.faint).SingleLine()
+			ui.Text(c, fmt.Sprintf("%d月", g.date.Month)).FontSize(10).Font(presentation.MonoFontFamily).TextColor(p.faint).SingleLine()
 		})
 
 		// 右侧卡片列。
@@ -520,16 +550,17 @@ func (s *State) timelineCardView(c *ui.Context, p diaryPalette, entry diary.Entr
 	summary := diary.Summary(entry.Markdown, 140)
 	timeText := entry.CreatedAt.Local().Format("15:04")
 
-	card := ui.ButtonBase(c).
+	card := presentation.CardSurface(ui.ButtonBase(c).
 		Label(entryAccessibleLabel(entry, title, summary)).
 		FillWidth().
 		Background(p.raised).
 		Border(1, p.rule).
-		Radius(10).
+		Radius(presentation.RadiusPanel).
 		Padding(14, 16, 14, 16).
-		Cursor(ui.CursorPointer)
+		Transition(presentation.HoverTransition).
+		Cursor(ui.CursorPointer))
 	if card.Hovered() {
-		card.Border(1, p.accent.Alpha(0.45))
+		card.Border(1, p.accent)
 	}
 
 	card.Children(func() {
@@ -538,7 +569,7 @@ func (s *State) timelineCardView(c *ui.Context, p diaryPalette, entry diary.Entr
 			case title != "":
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.ink).SingleLine().Grow(1)
-					ui.Text(c, timeText).FontSize(11).TextColor(p.faint).SingleLine()
+					ui.Text(c, timeText).FontSize(11).Font(presentation.MonoFontFamily).TextColor(p.faint).SingleLine()
 				})
 				if summary != "" {
 					ui.Text(c, summary).FontSize(13).LineHeight(1.55).TextColor(p.secondary).Wrap()
@@ -546,7 +577,7 @@ func (s *State) timelineCardView(c *ui.Context, p diaryPalette, entry diary.Entr
 			case summary != "":
 				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
 					ui.Text(c, summary).FontSize(13.5).LineHeight(1.6).TextColor(p.ink).Wrap().Grow(1)
-					ui.Text(c, timeText).FontSize(11).TextColor(p.faint).SingleLine().Padding(2, 0, 0, 0)
+					ui.Text(c, timeText).FontSize(11).Font(presentation.MonoFontFamily).TextColor(p.faint).SingleLine().Padding(2, 0, 0, 0)
 				})
 			default:
 				ui.Row(c).FillWidth().Justify(ui.End).Children(func() {

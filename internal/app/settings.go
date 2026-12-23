@@ -3,6 +3,7 @@ package app
 import (
 	"boku/internal/presentation"
 
+	"fmt"
 	"runtime"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ var settingsTabs = []settingsTabDef{
 
 func settingsTabForSection(kind settingsSectionKind) settingsTabKind {
 	switch kind {
-	case sectionAPIKey, sectionAnime, sectionBilibili:
+	case sectionAPIKey, sectionCloudSync, sectionAnime, sectionBilibili:
 		return settingsTabSources
 	case sectionTranslate, sectionLive:
 		return settingsTabTranslate
@@ -79,6 +80,7 @@ const (
 	sectionGeneral
 	sectionAbout
 	sectionLive
+	sectionCloudSync
 )
 
 // settingsPage 是一个设置分区及其侧栏入口。
@@ -101,6 +103,7 @@ func (s *State) settingsPages() []*settingsPage {
 	}
 	pages = append(pages, &settingsPage{kind: sectionClipboard, name: "剪贴板", mark: s.clipboardMark, build: s.clipboardSection})
 	if s.diaryUI != nil {
+		pages = append(pages, &settingsPage{kind: sectionCloudSync, name: "云同步", mark: s.cloudMark, build: s.cloudSyncSection})
 		pages = append(pages, &settingsPage{kind: sectionDiary, name: "日记", mark: s.diaryMark, build: s.diarySection})
 	}
 	if s.flashUI != nil {
@@ -135,22 +138,204 @@ func (s *State) openSettings() {
 	s.openMainPage(presentation.PageSettings)
 }
 
-// settingsPageView 构建嵌入统一主窗口右侧的设置页：
-// 去掉第二层侧边栏，改用顶部 5 分类横向标签栏 + 居中 680px 单栏滚动内容。
+// settingsPageView 构建桌面双栏设置控制台：
+// 左侧 200px 分组目录常驻，右侧左对齐展示当前选中的单个设置分区，告别拥挤顶栏与空旷孤立窄列。
 func (s *State) settingsPageView(c *ui.Context) {
-	ui.Column(c).Fill().Background(presentation.ColorCanvas).Children(func() {
-		s.settingsTopTabs(c)
-		body := ui.Scroll(c).FillWidth().Grow(1).TrackScroll(&s.settingsScroll)
-		body.Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(float32(settingsContentMaxWidth)).Children(func() {
-					presentation.Content(c, false, func() {
-						s.settingsPageContent(c, body)
+	pages := s.settingsPages()
+	active := s.resolveSettingsPage(pages)
+
+	ui.Row(c).Fill().Background(presentation.ColorCanvas).Children(func() {
+		s.settingsSidebar(c, pages, active.kind)
+		ui.Column(c).FillHeight().Grow(1).MinWidth(0).Background(presentation.ColorCanvas).Children(func() {
+			if s.usesCustomTitleBar() {
+				ui.Row(c).
+					FillWidth().
+					Height(float32(36)).
+					Shrink(0).
+					Padding(float32(4), float32(14), 0, float32(16)).
+					AlignItems(ui.Center).
+					DragWindow().
+					Children(func() {
+						ui.Spacer(c)
+						s.windowCaptionControls(c, false)
 					})
-				})
+			}
+			c.Key(fmt.Sprintf("settings-pane-%d", active.kind))
+			body := ui.Scroll(c).FillWidth().Grow(1).TrackScroll(&s.settingsScroll)
+			body.Children(func() {
+				topPad := float32(18)
+				if s.usesCustomTitleBar() {
+					topPad = 6
+				}
+				ui.Column(c).
+					FillWidth().
+					MaxWidth(float32(760)).
+					Padding(topPad, float32(12), float32(36), float32(12)).
+					Children(func() {
+						var head ui.Handle
+						active.build(c, &head)
+					})
 			})
 		})
 	})
+}
+
+func (s *State) resolveSettingsPage(pages []*settingsPage) *settingsPage {
+	for _, p := range pages {
+		if p.kind == s.settingsSection {
+			return p
+		}
+	}
+	return pages[0]
+}
+
+type settingsNavGroup struct {
+	label string
+	kinds []settingsSectionKind
+}
+
+var settingsNavGroups = []settingsNavGroup{
+	{label: "数据源", kinds: []settingsSectionKind{sectionAPIKey, sectionCloudSync, sectionAnime, sectionBilibili}},
+	{label: "翻译", kinds: []settingsSectionKind{sectionTranslate, sectionLive}},
+	{label: "工具", kinds: []settingsSectionKind{sectionClipboard, sectionDiary, sectionFlash}},
+	{label: "应用", kinds: []settingsSectionKind{sectionQuickLayout, sectionGeneral, sectionAbout}},
+}
+
+func (s *State) settingsSidebar(c *ui.Context, pages []*settingsPage, active settingsSectionKind) {
+	byKind := make(map[settingsSectionKind]*settingsPage, len(pages))
+	for _, p := range pages {
+		byKind[p.kind] = p
+	}
+	ui.Column(c).
+		Width(float32(204)).
+		FillHeight().
+		Shrink(0).
+		Background(presentation.ColorSidebar).
+		BorderWidth(0, 1, 0, 0).
+		BorderColor(presentation.ColorBorder).
+		Children(func() {
+			hdr := ui.Row(c).
+				FillWidth().
+				Height(float32(48)).
+				Shrink(0).
+				Padding(0, float32(14), 0, float32(16)).
+				AlignItems(ui.Center).
+				Gap(float32(8))
+			if s.usesCustomTitleBar() {
+				hdr.DragWindow()
+			}
+			hdr.Children(func() {
+				presentation.IndexTag(c, "05")
+				ui.Text(c, "设置").
+					FontSize(float32(15)).
+					FontWeight(600).
+					TextColor(presentation.ColorText).
+					SingleLine()
+			})
+			presentation.RowDivider(c)
+			ui.Scroll(c).FillWidth().Grow(1).Children(func() {
+				ui.Column(c).FillWidth().Padding(float32(12), float32(10), float32(20), float32(10)).Gap(float32(14)).Children(func() {
+					for _, group := range settingsNavGroups {
+						var items []*settingsPage
+						for _, k := range group.kinds {
+							if p, ok := byKind[k]; ok {
+								items = append(items, p)
+							}
+						}
+						if len(items) == 0 {
+							continue
+						}
+						ui.Column(c).FillWidth().Gap(float32(3)).Children(func() {
+							ui.Text(c, group.label).
+								FontSize(float32(10.5)).
+								FontWeight(600).
+								LetterSpacing(0.4).
+								TextColor(presentation.ColorTextFaint).
+								Padding(0, float32(10), float32(3), float32(10)).
+								SingleLine()
+							for _, item := range items {
+								if s.settingsNavItem(c, item, item.kind == active) {
+									s.selectSettingsSection(item.kind)
+								}
+							}
+						})
+					}
+				})
+			})
+		})
+}
+
+func (s *State) settingsNavItem(c *ui.Context, page *settingsPage, selected bool) bool {
+	c.Key("settings-nav-" + page.name)
+	btn := ui.ButtonBase(c).
+		Label(page.name).
+		FillWidth().
+		Height(float32(32)).
+		Padding(0, float32(10)).
+		Radius(float32(5)).
+		Focusable().
+		Role(ui.RoleTab).
+		Background(ui.Transparent).
+		Transition(presentation.HoverTransition).
+		AlignItems(ui.Center).
+		Justify(ui.Start).
+		Gap(float32(8)).
+		Cursor(ui.CursorPointer)
+	ink := presentation.ColorTextMuted
+	iconInk := presentation.ColorTextFaint
+	weight := 500
+	switch {
+	case selected:
+		btn = presentation.ControlElevation(btn.Background(presentation.ColorSurface).Border(1, presentation.ColorBorder))
+		ink = presentation.ColorText
+		iconInk = presentation.ColorBrand
+		weight = 600
+	case btn.Pressed():
+		btn = btn.Background(presentation.ColorActive)
+		ink = presentation.ColorText
+	case btn.Hovered() || btn.Focused():
+		btn = btn.Background(presentation.ColorHover)
+		ink = presentation.ColorText
+		iconInk = presentation.ColorTextMuted
+	}
+	btn.Children(func() {
+		if page.mark != nil {
+			presentation.AnimatedIcon(c, page.mark, float32(14), iconInk, btn.Hovered() || btn.Focused(), settingsSectionIconMotion(page.kind))
+		}
+		ui.Text(c, page.name).
+			FontSize(float32(13)).
+			FontWeight(weight).
+			TextColor(ink).
+			SingleLine()
+	})
+	return btn.Clicked()
+}
+
+func settingsSectionIconMotion(kind settingsSectionKind) presentation.IconMotion {
+	switch kind {
+	case sectionGeneral:
+		return presentation.IconMotionGear
+	case sectionAPIKey, sectionCloudSync, sectionTranslate, sectionClipboard, sectionDiary, sectionFlash:
+		return presentation.IconMotionTilt
+	default:
+		return presentation.IconMotionPop
+	}
+}
+
+func (s *State) selectSettingsSection(kind settingsSectionKind) {
+	if s.settingsSection == kind {
+		return
+	}
+	s.settingsSection = kind
+	s.settingsTab = settingsTabForSection(kind)
+	if kind == sectionBilibili {
+		s.cacheBilibiliAvatars()
+	}
+	s.settingsReveal = nil
+	s.settingsAiming = false
+	s.settingsWaitLayout = false
+	s.settingsScroll.ScrollTo(0, 0, ui.Animation{})
+	s.Refresh()
 }
 
 func (s *State) settingsPagesForTab(tab settingsTabKind) []*settingsPage {
@@ -315,24 +500,25 @@ func (s *State) sectionInView(c *ui.Context, sections []settingsSectionBox, body
 func (s *State) settingsTopTabs(c *ui.Context) {
 	rightPad := float32(presentation.PageEdge)
 	if s.usesCustomTitleBar() {
-		rightPad = 16
+		rightPad = 14
 	}
 	row := ui.Row(c).
 		FillWidth().
-		Height(float32(54)).
+		Height(float32(48)).
 		Shrink(0).
 		Background(presentation.ColorSidebar).
 		BorderWidth(0, 0, 1, 0).
 		BorderColor(presentation.ColorBorder).
 		Padding(0, rightPad, 0, presentation.PageEdge).
 		AlignItems(ui.Center).
-		Gap(float32(24))
+		Gap(float32(14))
 	if s.usesCustomTitleBar() {
 		row.DragWindow()
 	}
 	row.Children(func() {
+		presentation.IndexTag(c, "05")
 		ui.Text(c, "设置").
-			FontSize(float32(16)).
+			FontSize(float32(15)).
 			FontWeight(600).
 			TextColor(presentation.ColorText).
 			SingleLine().
@@ -421,6 +607,9 @@ func (s *State) openSettingsSection(kind settingsSectionKind) {
 			s.settingsScroll.ScrollTo(0, 0, ui.Animation{})
 		}
 		s.settingsSection = kind
+		if kind == sectionBilibili {
+			s.cacheBilibiliAvatars()
+		}
 		s.settingsReveal = &pages[index].kind
 		s.settingsAiming = false
 		s.settingsWaitLayout = false

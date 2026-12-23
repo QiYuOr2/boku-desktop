@@ -25,15 +25,14 @@ func PageShell(c *ui.Context, maxWidth float32, body func()) {
 	})
 }
 
-// SurfaceCard 是主窗口看板与工作区使用的单层卡片：与 SettingsPanel 同款，
-// 承载在 ColorCanvas 上，内部禁止再套第二层卡片。
+// SurfaceCard 是硬件仪器单层面板：6px 精密圆角 + 1px 机械边界 + 贴边落影。
 func SurfaceCard(c *ui.Context, body func()) {
-	ui.Column(c).FillWidth().
+	CardSurface(ui.Column(c).FillWidth().
 		Background(ColorSurface).
 		Border(1, ColorBorder).
 		Radius(RadiusPanel).
 		Padding(SettingRowPadY, SettingRowPadX).
-		Gap(FieldGap).
+		Gap(FieldGap)).
 		Children(body)
 }
 
@@ -74,7 +73,7 @@ func EmptyState(c *ui.Context, title string, detail string, action func()) {
 				ui.Text(c, detail).FontSize(SizeSmall).TextColor(ColorTextFaint).Wrap()
 			}
 			if action != nil {
-				ui.Spacer(c).Height(float32(4)).Shrink(0)
+				ui.Box(c).Height(float32(4)).Shrink(0)
 				action()
 			}
 		})

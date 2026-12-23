@@ -31,9 +31,13 @@ func (b testBilibili) Configure(context.Context, bool, []int64, int, int, bool, 
 func (b testBilibili) View() ([]domain.FollowedUpdate, time.Time, bool, error) {
 	return nil, time.Time{}, false, nil
 }
-func (b testBilibili) RefreshIfNeeded(context.Context) error { return nil }
-func (b testBilibili) Refresh(context.Context) error         { return nil }
-func (b testBilibili) Avatar(int64) []byte                   { return nil }
+func (b testBilibili) Creator(int64) (domain.FollowedCreator, bool) {
+	return domain.FollowedCreator{}, false
+}
+func (b testBilibili) EnsureProfiles(context.Context, []int64) error { return nil }
+func (b testBilibili) RefreshIfNeeded(context.Context) error         { return nil }
+func (b testBilibili) Refresh(context.Context) error                 { return nil }
+func (b testBilibili) Avatar(int64) []byte                           { return nil }
 
 func TestBilibiliNotificationSkipsInitialSnapshotAndNoticesLiveTransition(t *testing.T) {
 	notifier := &testNotifier{supported: true}

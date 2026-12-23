@@ -2,12 +2,14 @@
   "plan": "free",
   "usageItems": [
     {
+      "date": "2026-12-21T00:00:00Z",
       "product": "Actions",
       "sku": "Actions Linux",
       "unitType": "Minutes",
       "repositoryName": "boku",
-      "grossQuantity": 100,
+      "quantity": 100,
       "grossAmount": -1.5,
+      "discountAmount": 0,
       "netAmount": 0
     }
   ]

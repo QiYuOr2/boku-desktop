@@ -9,14 +9,16 @@ import (
 )
 
 const (
-	// DashboardGridCols 是主窗口看板便当式网格的固定列数（6 列细分网格，支持 1/3、1/2、2/3、全宽组合）。
-	DashboardGridCols  = 6
-	dashboardLayoutVer = 2
+	// DashboardGridCols 是主窗口看板便当式网格的固定列数（12 列正方形细分网格，支持 1/4、1/3、1/2、2/3、全宽组合）。
+	DashboardGridCols  = 12
+	dashboardLayoutVer = 3
 
 	DashboardBlockDeepSeek      = "deepseek"
 	DashboardBlockCodex         = "codex"
+	DashboardBlockAntigravity   = "antigravity"
 	DashboardBlockGrok          = "grok"
 	DashboardBlockGitHubActions = "github_actions"
+	DashboardBlockSmartEnergy   = "smartenergy"
 	DashboardBlockClipboard     = "clipboard"
 	DashboardBlockAnime         = "anime"
 	DashboardBlockBilibili      = "bilibili"
@@ -26,14 +28,14 @@ const (
 	dashboardLayoutSectionName = "dashboard-layout"
 )
 
-// DashboardSize 是网格单元的整数倍宽高（ColSpan 列 × RowSpan 行）。
+// DashboardSize 是网格单元的整数倍宽高（展示标签采用「行×列」）。
 type DashboardSize struct {
 	ColSpan int
 	RowSpan int
 }
 
 func (s DashboardSize) Label() string {
-	return fmt.Sprintf("%d×%d", s.ColSpan, s.RowSpan)
+	return fmt.Sprintf("%d×%d", s.RowSpan, s.ColSpan)
 }
 
 // DashboardItem 描述主窗口看板中单个模块在 4 列网格中的位置、固定倍数尺寸与显隐态。
@@ -47,31 +49,37 @@ type DashboardItem struct {
 }
 
 var defaultDashboardItems = []DashboardItem{
-	{ID: DashboardBlockDeepSeek, Col: 0, Row: 0, ColSpan: 2, RowSpan: 2},
-	{ID: DashboardBlockCodex, Col: 2, Row: 0, ColSpan: 2, RowSpan: 2},
-	{ID: DashboardBlockGrok, Col: 4, Row: 0, ColSpan: 2, RowSpan: 2},
-	{ID: DashboardBlockGitHubActions, Col: 0, Row: 2, ColSpan: 2, RowSpan: 2},
-	{ID: DashboardBlockClipboard, Col: 0, Row: 4, ColSpan: 3, RowSpan: 3},
-	{ID: DashboardBlockAnime, Col: 3, Row: 4, ColSpan: 3, RowSpan: 3},
-	{ID: DashboardBlockBilibili, Col: 0, Row: 7, ColSpan: 3, RowSpan: 3},
-	{ID: DashboardBlockPlaytime, Col: 0, Row: 10, ColSpan: 6, RowSpan: 4},
+	{ID: DashboardBlockDeepSeek, Col: 0, Row: 0, ColSpan: 4, RowSpan: 2},
+	{ID: DashboardBlockCodex, Col: 4, Row: 0, ColSpan: 4, RowSpan: 2},
+	{ID: DashboardBlockGrok, Col: 8, Row: 0, ColSpan: 4, RowSpan: 2},
+	{ID: DashboardBlockGitHubActions, Col: 0, Row: 2, ColSpan: 4, RowSpan: 2},
+	{ID: DashboardBlockAntigravity, Col: 4, Row: 2, ColSpan: 4, RowSpan: 2},
+	{ID: DashboardBlockSmartEnergy, Col: 8, Row: 2, ColSpan: 4, RowSpan: 2},
+	{ID: DashboardBlockClipboard, Col: 0, Row: 4, ColSpan: 6, RowSpan: 3},
+	{ID: DashboardBlockAnime, Col: 6, Row: 4, ColSpan: 6, RowSpan: 3},
+	{ID: DashboardBlockBilibili, Col: 0, Row: 7, ColSpan: 6, RowSpan: 3},
+	{ID: DashboardBlockPlaytime, Col: 0, Row: 10, ColSpan: 12, RowSpan: 4},
 }
 
-// AllowedDashboardSizes 返回模块允许的固定网格倍数尺寸（首个或默认项保证合法）。
-func AllowedDashboardSizes(id string) []DashboardSize {
+// DashboardSizeBounds 描述单个看板模块允许自由拖拽缩放的列数与行数上下限。
+type DashboardSizeBounds struct {
+	MinColSpan int
+	MaxColSpan int
+	MinRowSpan int
+	MaxRowSpan int
+}
+
+// DashboardBounds 返回指定模块可自由调整的宽高格数范围（取代固定 M×N 预设列表）。
+func DashboardBounds(id string) DashboardSizeBounds {
 	switch id {
-	case DashboardBlockDeepSeek, DashboardBlockCodex, DashboardBlockGrok, DashboardBlockGitHubActions:
-		return []DashboardSize{{2, 2}, {3, 2}, {4, 2}}
-	case DashboardBlockClipboard:
-		return []DashboardSize{{2, 3}, {2, 4}, {2, 5}, {3, 3}, {3, 4}, {3, 5}, {3, 6}}
-	case DashboardBlockAnime:
-		return []DashboardSize{{2, 3}, {2, 4}, {2, 5}, {3, 2}, {3, 3}, {3, 4}, {3, 5}, {3, 6}}
-	case DashboardBlockBilibili:
-		return []DashboardSize{{2, 3}, {2, 4}, {2, 5}, {3, 3}, {3, 4}, {3, 5}, {3, 6}}
+	case DashboardBlockDeepSeek, DashboardBlockCodex, DashboardBlockAntigravity, DashboardBlockGrok, DashboardBlockGitHubActions, DashboardBlockSmartEnergy:
+		return DashboardSizeBounds{MinColSpan: 3, MaxColSpan: DashboardGridCols, MinRowSpan: 2, MaxRowSpan: 6}
+	case DashboardBlockClipboard, DashboardBlockAnime, DashboardBlockBilibili:
+		return DashboardSizeBounds{MinColSpan: 3, MaxColSpan: DashboardGridCols, MinRowSpan: 2, MaxRowSpan: 8}
 	case DashboardBlockPlaytime:
-		return []DashboardSize{{3, 4}, {4, 4}, {6, 4}, {6, 5}}
+		return DashboardSizeBounds{MinColSpan: 5, MaxColSpan: DashboardGridCols, MinRowSpan: 4, MaxRowSpan: 8}
 	default:
-		return nil
+		return DashboardSizeBounds{}
 	}
 }
 
@@ -81,21 +89,33 @@ func defaultDashboardSize(id string) DashboardSize {
 			return DashboardSize{ColSpan: item.ColSpan, RowSpan: item.RowSpan}
 		}
 	}
-	return DashboardSize{ColSpan: 2, RowSpan: 1}
+	return DashboardSize{ColSpan: 4, RowSpan: 2}
 }
 
 func knownDashboardBlock(id string) bool {
-	return len(AllowedDashboardSizes(id)) > 0
+	b := DashboardBounds(id)
+	return b.MaxColSpan > 0 && b.MaxRowSpan > 0
 }
 
 func clampDashboardSize(id string, colSpan, rowSpan int) (int, int) {
-	for _, allowed := range AllowedDashboardSizes(id) {
-		if allowed.ColSpan == colSpan && allowed.RowSpan == rowSpan {
-			return colSpan, rowSpan
-		}
+	b := DashboardBounds(id)
+	if b.MaxColSpan <= 0 || b.MaxRowSpan <= 0 {
+		def := defaultDashboardSize(id)
+		return def.ColSpan, def.RowSpan
 	}
-	def := defaultDashboardSize(id)
-	return def.ColSpan, def.RowSpan
+	if colSpan < b.MinColSpan {
+		colSpan = b.MinColSpan
+	}
+	if colSpan > b.MaxColSpan {
+		colSpan = b.MaxColSpan
+	}
+	if rowSpan < b.MinRowSpan {
+		rowSpan = b.MinRowSpan
+	}
+	if rowSpan > b.MaxRowSpan {
+		rowSpan = b.MaxRowSpan
+	}
+	return colSpan, rowSpan
 }
 
 // DashboardLayout 管理主窗口看板的便当式网格布局，独立于托盘悬浮窗的 quickWindowLayout。

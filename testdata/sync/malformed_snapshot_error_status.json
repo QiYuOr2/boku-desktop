@@ -1,0 +1,13 @@
+{
+  "providerId": "smartenergy",
+  "observedAt": "2026-11-20T14:00:00Z",
+  "status": "error",
+  "observations": [
+    {
+      "metricKey": "remainingKwhHundredths",
+      "kind": "number",
+      "number": 4250,
+      "observedAt": "2026-11-20T14:00:00Z"
+    }
+  ]
+}
