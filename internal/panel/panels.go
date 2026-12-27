@@ -335,16 +335,29 @@ func (p *Panels) SyncRemote(ctx context.Context) (int, error) {
 	if syncClient == nil {
 		return 0, nil
 	}
+	started := time.Now()
 	for _, snap := range localSnapshots {
 		if err := syncClient.PushSnapshot(ctx, snap); err != nil {
-			slog.Debug("push local panel snapshot skipped", "panelId", snap.PanelID, "err", err)
+			slog.Warn("push local panel snapshot failed",
+				"event", "panel_sync_push_failed",
+				"panelId", snap.PanelID,
+				"error", err,
+			)
 		}
 	}
 	remote, err := syncClient.PullSnapshots(ctx)
 	if err != nil {
 		return 0, err
 	}
-	return p.MergeRemoteSnapshots(remote), nil
+	updated := p.MergeRemoteSnapshots(remote)
+	if updated > 0 {
+		slog.Info("panel remote sync completed",
+			"event", "panel_sync_completed",
+			"updated", updated,
+			"duration", time.Since(started),
+		)
+	}
+	return updated, nil
 }
 
 func (p *Panels) persistCacheLocked() {
@@ -647,7 +660,11 @@ func (p *Panels) Refresh(ctx context.Context, panelID string) (domain.Snapshot, 
 			pushCtx, cancel := context.WithTimeout(context.Background(), syncSnapshotTimeout)
 			defer cancel()
 			if pushErr := cloudSync.PushSnapshot(pushCtx, snap); pushErr != nil {
-				slog.Debug("panel snapshot cloud push skipped", "panelId", snap.PanelID, "err", pushErr)
+				slog.Warn("panel snapshot cloud push failed",
+					"event", "panel_sync_push_failed",
+					"panelId", snap.PanelID,
+					"error", pushErr,
+				)
 			}
 		}(snapshot)
 	}
