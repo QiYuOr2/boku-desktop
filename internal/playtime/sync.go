@@ -26,10 +26,11 @@ const (
 	playtimeSyncStateVersion  = 1
 	syncDeviceCredentialKey   = "bokuSync.deviceCredential"
 	syncEntityPlaytimeSession = "playtime_session"
-	syncMaxMutationsPerPush   = 100
-	syncPullLimit             = 200
-	syncHTTPTimeout           = 20 * time.Second
-	syncHTTPMaxBytes          = 4 * 1024 * 1024
+	// 协议上限为 100；缩小单批条数以控制跨地域数据库单次事务延迟，并按批落盘避免超时整批回滚。
+	syncPushBatchSize = 10
+	syncPullLimit     = 200
+	syncHTTPTimeout   = 30 * time.Second
+	syncHTTPMaxBytes  = 4 * 1024 * 1024
 )
 
 var (
@@ -129,6 +130,7 @@ func (c *CloudSync) SyncNow(ctx context.Context, recorder *Recorder) (pushed int
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	started := time.Now()
 	state := c.loadStateLocked()
 	if state.PushedIDs == nil {
 		state.PushedIDs = map[string]bool{}
@@ -147,8 +149,8 @@ func (c *CloudSync) SyncNow(ctx context.Context, recorder *Recorder) (pushed int
 		pending = append(pending, s)
 	}
 
-	for start := 0; start < len(pending); start += syncMaxMutationsPerPush {
-		end := start + syncMaxMutationsPerPush
+	for start := 0; start < len(pending); start += syncPushBatchSize {
+		end := start + syncPushBatchSize
 		if end > len(pending) {
 			end = len(pending)
 		}
@@ -186,9 +188,18 @@ func (c *CloudSync) SyncNow(ctx context.Context, recorder *Recorder) (pushed int
 		if len(mutations) == 0 {
 			continue
 		}
+		batchStart := time.Now()
 		results, pushErr := c.pushBatch(ctx, baseURL, cred, mutations)
 		if pushErr != nil {
-			_ = c.saveStateLocked(state)
+			slog.Warn("playtime sync push failed",
+				"event", "playtime_sync_push_failed",
+				"batch", len(mutations),
+				"offset", start,
+				"pending", len(pending),
+				"duration", time.Since(batchStart),
+				"error", pushErr,
+			)
+			c.persistStateLocked(state)
 			return pushed, pulled, pushErr
 		}
 		for _, r := range results {
@@ -204,14 +215,22 @@ func (c *CloudSync) SyncNow(ctx context.Context, recorder *Recorder) (pushed int
 				}
 			}
 		}
+		// 每批成功后立即落盘，避免后续批次中断时丢失本批已确认的进度。
+		c.persistStateLocked(state)
 	}
 
 	// 2. 分页拉取远端已完成游戏会话并纯合并进本地（绝不删除或覆盖已有会话）
 	cursor := state.Cursor
 	for {
+		pullStart := time.Now()
 		page, pullErr := c.pullPage(ctx, baseURL, cred, cursor)
 		if pullErr != nil {
-			_ = c.saveStateLocked(state)
+			slog.Warn("playtime sync pull failed",
+				"event", "playtime_sync_pull_failed",
+				"duration", time.Since(pullStart),
+				"error", pullErr,
+			)
+			c.persistStateLocked(state)
 			return pushed, pulled, pullErr
 		}
 		var remote []Session
@@ -251,7 +270,16 @@ func (c *CloudSync) SyncNow(ctx context.Context, recorder *Recorder) (pushed int
 		}
 	}
 
-	_ = c.saveStateLocked(state)
+	c.persistStateLocked(state)
+	if len(pending) > 0 || pushed > 0 || pulled > 0 {
+		slog.Info("playtime sync completed",
+			"event", "playtime_sync_completed",
+			"pending", len(pending),
+			"pushed", pushed,
+			"pulled", pulled,
+			"duration", time.Since(started),
+		)
+	}
 	return pushed, pulled, nil
 }
 
@@ -272,7 +300,7 @@ func (c *CloudSync) pushBatch(ctx context.Context, baseURL, cred string, mutatio
 		return nil, err
 	}
 	if resp.Status < 200 || resp.Status > 299 {
-		return nil, fmt.Errorf("playtime sync push: HTTP %d", resp.Status)
+		return nil, formatSyncHTTPError("playtime sync push", resp.Status, resp.Body)
 	}
 	var decoded wirePushResponse
 	if err := json.Unmarshal(resp.Body, &decoded); err != nil {
@@ -300,7 +328,7 @@ func (c *CloudSync) pullPage(ctx context.Context, baseURL, cred, cursor string) 
 		return wirePullResponse{}, err
 	}
 	if resp.Status < 200 || resp.Status > 299 {
-		return wirePullResponse{}, fmt.Errorf("playtime sync pull: HTTP %d", resp.Status)
+		return wirePullResponse{}, formatSyncHTTPError("playtime sync pull", resp.Status, resp.Body)
 	}
 	var decoded wirePullResponse
 	if err := json.Unmarshal(resp.Body, &decoded); err != nil {
@@ -350,6 +378,12 @@ func (c *CloudSync) loadStateLocked() playtimeSyncState {
 	return state
 }
 
+func (c *CloudSync) persistStateLocked(state playtimeSyncState) {
+	if err := c.saveStateLocked(state); err != nil {
+		slog.Warn("playtime sync state could not be saved", "event", "playtime_sync_state_unwritable", "error", err)
+	}
+}
+
 func (c *CloudSync) saveStateLocked(state playtimeSyncState) error {
 	if c.statePath == "" {
 		return nil
@@ -360,6 +394,18 @@ func (c *CloudSync) saveStateLocked(state playtimeSyncState) error {
 		return err
 	}
 	return atomicfile.Write(c.statePath, append(encoded, '\n'))
+}
+
+func formatSyncHTTPError(action string, status int, body []byte) error {
+	var decoded struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &decoded); err == nil && strings.TrimSpace(decoded.Error.Code) != "" {
+		return fmt.Errorf("%s: HTTP %d (%s)", action, status, strings.TrimSpace(decoded.Error.Code))
+	}
+	return fmt.Errorf("%s: HTTP %d", action, status)
 }
 
 func isCompletedSession(s Session) bool {

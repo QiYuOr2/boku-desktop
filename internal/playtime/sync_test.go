@@ -3,9 +3,11 @@ package playtime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -141,5 +143,112 @@ func TestPlaytimeCloudSyncPushesCompletedOnlyAndMergesRemoteWithoutWiping(t *tes
 	}
 	if len(rec.Sessions()) != 4 {
 		t.Fatalf("empty pull must not clear local sessions")
+	}
+}
+
+func TestPlaytimeCloudSyncBatchesAndPersistsProgressOnPartialFailure(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	store := NewStore(dir)
+	defer store.Close()
+
+	sessions := make([]Session, 0, 25)
+	for i := range 25 {
+		start := t0.Add(time.Duration(i*2) * time.Hour)
+		end := start.Add(45 * time.Minute)
+		sessions = append(sessions, Session{
+			ID:         fmt.Sprintf("0198b000-0000-7000-8000-%012d", i+1),
+			AppID:      "1145350",
+			Name:       "Hades II",
+			StartedAt:  start,
+			EndedAt:    end,
+			LastSeenAt: end,
+		})
+	}
+	tracker := &Tracker{}
+	tracker.Restore(sessions)
+	if err := store.Save(tracker.Sessions()); err != nil {
+		t.Fatal(err)
+	}
+	rec := &Recorder{tracker: tracker, store: store, covers: newCovers(dir), section: NewSection()}
+
+	var (
+		mu         sync.Mutex
+		batchSizes []int
+		pushCalls  int
+		failSecond = true
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/v1/sync/push":
+			pushCalls++
+			var req wirePushRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			batchSizes = append(batchSizes, len(req.Mutations))
+			if failSecond && pushCalls == 2 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"error":{"code":"unavailable","message":"secret-internal-detail","retryable":true}}`))
+				return
+			}
+			results := make([]wirePushResult, 0, len(req.Mutations))
+			for _, m := range req.Mutations {
+				results = append(results, wirePushResult{MutationID: m.MutationID, Status: "applied"})
+			}
+			_ = json.NewEncoder(w).Encode(wirePushResponse{Results: results})
+		case r.Method == "GET" && r.URL.Path == "/v1/sync/pull":
+			_ = json.NewEncoder(w).Encode(wirePullResponse{Changes: []wireChange{}, NextCursor: "c-25", HasMore: false})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	statePath := filepath.Join(dir, SyncStateFileName)
+	client := httpc.New(httpc.Options{HTTPClient: srv.Client()})
+	syncer := NewCloudSync(statePath, func() (string, bool) { return srv.URL, true }, memSecrets{cred: "bkd_ok"}, client)
+
+	// 第一次同步：第 1 批（10 条）成功并落盘，第 2 批模拟 503 失败。
+	pushed1, pulled1, err1 := syncer.SyncNow(context.Background(), rec)
+	if err1 == nil {
+		t.Fatal("expected batch 2 push failure")
+	}
+	if !strings.Contains(err1.Error(), "HTTP 503 (unavailable)") || strings.Contains(err1.Error(), "secret-internal-detail") {
+		t.Fatalf("unexpected error format: %v", err1)
+	}
+	if pushed1 != syncPushBatchSize || pulled1 != 0 {
+		t.Fatalf("want %d pushed before failure, got pushed=%d pulled=%d", syncPushBatchSize, pushed1, pulled1)
+	}
+
+	// 模拟重建实例重试：必须从磁盘恢复前 10 条已推送状态，仅补发剩余 15 条（10 + 5）。
+	mu.Lock()
+	failSecond = false
+	batchSizes = nil
+	mu.Unlock()
+
+	syncer2 := NewCloudSync(statePath, func() (string, bool) { return srv.URL, true }, memSecrets{cred: "bkd_ok"}, client)
+	pushed2, pulled2, err2 := syncer2.SyncNow(context.Background(), rec)
+	if err2 != nil {
+		t.Fatalf("retry SyncNow failed: %v", err2)
+	}
+	if pushed2 != 15 || pulled2 != 0 {
+		t.Fatalf("want remaining 15 pushed on retry, got pushed=%d pulled=%d", pushed2, pulled2)
+	}
+	mu.Lock()
+	gotSizes := append([]int(nil), batchSizes...)
+	mu.Unlock()
+	if len(gotSizes) != 2 || gotSizes[0] != 10 || gotSizes[1] != 5 {
+		t.Fatalf("retry batch sizes = %v, want [10 5]", gotSizes)
+	}
+}
+
+func TestFormatSyncHTTPErrorOmitsRawBody(t *testing.T) {
+	err := formatSyncHTTPError("playtime sync push", 502, []byte("<html>upstream secret body</html>"))
+	if err.Error() != "playtime sync push: HTTP 502" {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
