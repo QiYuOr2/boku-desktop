@@ -117,17 +117,21 @@ func main() {
 					state.SetRemoteSyncState(true, false)
 				}
 			})
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
 			ok := true
-			if _, err := panels.SyncRemote(ctx); err != nil {
+			panelCtx, panelCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			_, panelErr := panels.SyncRemote(panelCtx)
+			panelCancel()
+			if panelErr != nil {
 				ok = false
-				slog.Debug("panel remote sync skipped", "err", err)
+				slog.Warn("panel remote sync failed", "event", "panel_sync_failed", "error", panelErr)
 			}
 			if playtimeSync != nil {
-				if _, _, err := playtimeSync.SyncNow(ctx, playtimeRecorder); err != nil {
+				playtimeCtx, playtimeCancel := context.WithTimeout(context.Background(), 90*time.Second)
+				_, _, playtimeErr := playtimeSync.SyncNow(playtimeCtx, playtimeRecorder)
+				playtimeCancel()
+				if playtimeErr != nil {
 					ok = false
-					slog.Debug("playtime remote sync skipped", "err", err)
+					slog.Warn("playtime remote sync failed", "event", "playtime_sync_failed", "error", playtimeErr)
 				}
 			}
 			mygo.RunOnMain(func() {
@@ -286,10 +290,10 @@ func main() {
 				return
 			}
 			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 				defer cancel()
 				if _, _, err := playtimeSync.SyncNow(ctx, playtimeRecorder); err != nil {
-					slog.Debug("playtime sync after completion skipped", "err", err)
+					slog.Warn("playtime sync after completion failed", "event", "playtime_sync_failed", "error", err)
 				}
 			}()
 		})

@@ -108,7 +108,7 @@ func (c *CloudSync) PushSnapshot(ctx context.Context, snap domain.Snapshot) erro
 		return err
 	}
 	if resp.Status < 200 || resp.Status > 299 {
-		return fmt.Errorf("panel sync push: HTTP %d", resp.Status)
+		return formatPanelSyncHTTPError("panel sync push", resp.Status, resp.Body)
 	}
 	return nil
 }
@@ -132,7 +132,7 @@ func (c *CloudSync) PullSnapshots(ctx context.Context) ([]domain.Snapshot, error
 		return nil, err
 	}
 	if resp.Status < 200 || resp.Status > 299 {
-		return nil, fmt.Errorf("panel sync pull: HTTP %d", resp.Status)
+		return nil, formatPanelSyncHTTPError("panel sync pull", resp.Status, resp.Body)
 	}
 	var decoded wireSnapshotsResponse
 	if err := json.Unmarshal(resp.Body, &decoded); err != nil {
@@ -168,6 +168,18 @@ func (c *CloudSync) ready(ctx context.Context) (string, string, bool) {
 		return "", "", false
 	}
 	return baseURL, cred, true
+}
+
+func formatPanelSyncHTTPError(action string, status int, body []byte) error {
+	var decoded struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &decoded); err == nil && strings.TrimSpace(decoded.Error.Code) != "" {
+		return fmt.Errorf("%s: HTTP %d (%s)", action, status, strings.TrimSpace(decoded.Error.Code))
+	}
+	return fmt.Errorf("%s: HTTP %d", action, status)
 }
 
 func encodeWireSnapshotPut(snap domain.Snapshot) (wireSnapshotPutRequest, bool) {
