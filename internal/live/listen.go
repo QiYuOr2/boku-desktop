@@ -21,22 +21,26 @@ type translator interface {
 
 // lineState 是流水线的一次变更；未设置的字段保持原值。
 type lineState struct {
-	setDraft       bool
-	draft          string
-	commit         bool
-	commitID       uint64
-	commitSource   string
-	setTranslation bool
-	translationID  uint64
-	translation    string
-	setSlow        bool
-	slow           bool
-	setReady       bool
-	ready          bool
+	setDraft          bool
+	draft             string
+	setDraftParagraph bool
+	draftParagraph    bool
+	commit            bool
+	commitID          uint64
+	commitSource      string
+	commitParagraph   bool
+	setTranslation    bool
+	translationID     uint64
+	translation       string
+	setSlow           bool
+	slow              bool
+	setReady          bool
+	ready             bool
 }
 
 // runListen 启动两个进程；在识别器静默且翻译器响应 /health 之前丢弃音频；
-// 只翻译非空的 final，逐句完成。每个进程最多重启一次。
+// 只翻译非空的 final，逐句完成。停顿达到 paragraphPause 时开启新段落，
+// 更短的停顿只收束当前句。每个进程最多重启一次。
 func runListen(ctx context.Context, asrSpec, mtSpec processSpec, audio audioSource, tr translator, entries func() []Entry, publish func(lineState)) error {
 	if publish == nil {
 		publish = func(lineState) {}
@@ -47,7 +51,7 @@ func runListen(ctx context.Context, asrSpec, mtSpec processSpec, audio audioSour
 	parent := ctx
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	ctx = withSeq(ctx)
+	ctx = withPauses(withSeq(ctx))
 
 	var hot atomic.Pointer[running]
 	var mtReady atomic.Bool
@@ -160,19 +164,35 @@ func lineSeq(ctx context.Context) *translateSeq {
 }
 
 func handleLine(ctx context.Context, line string, tr translator, entries func() []Entry, publish func(lineState)) {
-	kind, text, ok := ParseLine(line)
-	if !ok || kind == eventSilence {
+	event, ok := ParseLine(line)
+	if !ok {
 		return
 	}
-	if kind == eventPartial {
-		publish(lineState{setDraft: true, draft: text})
+	clock := pauses(ctx)
+	if event.Kind == eventSilence {
+		if clock != nil {
+			clock.silence(event)
+		}
 		return
 	}
-	if strings.TrimSpace(text) == "" {
+	if event.Kind == eventPartial {
+		paragraph := false
+		if clock != nil {
+			paragraph = clock.partial(event)
+		}
+		publish(lineState{setDraft: true, draft: event.Text, setDraftParagraph: true, draftParagraph: paragraph})
+		return
+	}
+	paragraph := false
+	if clock != nil {
+		paragraph = clock.final(event)
+	}
+	if strings.TrimSpace(event.Text) == "" {
 		return
 	}
 	seq := lineSeq(ctx)
-	for _, sentence := range splitSentences(text) {
+	sentences := splitSentences(event.Text)
+	for i, sentence := range sentences {
 		var id uint64
 		if seq != nil && tr != nil {
 			seq.mu.Lock()
@@ -180,7 +200,11 @@ func handleLine(ctx context.Context, line string, tr translator, entries func() 
 			id = seq.next
 			seq.mu.Unlock()
 		}
-		publish(lineState{commit: true, commitID: id, commitSource: sentence, setDraft: true, draft: "", setSlow: true, slow: false})
+		publish(lineState{
+			commit: true, commitID: id, commitSource: sentence, commitParagraph: paragraph && i == 0,
+			setDraft: true, draft: "", setDraftParagraph: true, draftParagraph: false,
+			setSlow: true, slow: false,
+		})
 		if seq != nil && tr != nil {
 			go translateFinal(ctx, seq, id, sentence, tr, entries, publish)
 		}

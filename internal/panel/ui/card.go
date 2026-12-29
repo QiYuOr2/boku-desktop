@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -123,29 +122,31 @@ func (s *State) panelHead(c *ui.Context, view panel.View, expanded bool) {
 				}
 			})
 			ui.Spacer(c)
-			freshness(c, view)
+			s.freshness(c, view)
 		})
 		if !IsQuota(view) || expanded {
 			return
 		}
-		line, used := quotaTitle(read(view), view.Snapshot.ObservedAt), ""
+		parts, used := quotaTitleParts(read(view), view.Snapshot.ObservedAt), ""
 		if share, ok := Used(view); ok {
-			used = "已用 " + strconv.FormatInt(share, 10) + "%"
+			used = usedPercentLabel(share, true)
 		}
-		if line == "" && used == "" {
+		if len(parts) == 0 && used == "" {
 			return
 		}
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-			if line != "" {
-				presentation.CardNote(c, line)
+			if len(parts) > 0 {
+				quotaMetaRow(c, parts, presentation.SizeQuickFine, true)
+			} else {
+				ui.Spacer(c)
 			}
-			ui.Spacer(c)
 			if used != "" {
 				// 与进度条同源的百分比：单看进度条看不出已经用掉多少。
 				ui.Text(c, used).
 					FontSize(presentation.SizeQuickFine).
 					TextColor(presentation.PanelFaint).
-					SingleLine()
+					SingleLine().
+					Shrink(0)
 			}
 		})
 	})
@@ -178,10 +179,12 @@ func actionRow(c *ui.Context, label string, run func()) {
 	})
 }
 
-// freshness 显示数据有多旧。失败重试留下的数字用警告色标为旧数据，
-// 因为旧数字仍比没有好。
-func freshness(c *ui.Context, view panel.View) {
+// freshness 显示数据有多旧；若保留旧快照但最新刷新失败，则改为紧凑警告徽标：
+// 悬停提示失败原因、点击直接重试，不再把红字挤在卡片底部破坏布局。
+func (s *State) freshness(c *ui.Context, view panel.View) {
 	switch {
+	case view.HasSnapshot && view.Err != nil:
+		s.staleWarningBadge(c, view, Clock(view.FetchedAt))
 	case view.HasSnapshot && view.Stale:
 		ui.Row(c).AlignItems(ui.Center).Gap(float32(5)).Shrink(0).Children(func() {
 			presentation.InstrumentDot(c, presentation.ColorWarning)
@@ -200,6 +203,49 @@ func freshness(c *ui.Context, view panel.View) {
 				TextColor(presentation.PanelFaint).
 				SingleLine()
 		})
+	}
+}
+
+// staleWarningBadge 绘制卡片头部右上角的紧凑警告标记（悬停展示报错详情，点击立即重试）。
+func (s *State) staleWarningBadge(c *ui.Context, view panel.View, clock string) {
+	tip := presentation.FriendlyError(view.Err) + "（点击重试）"
+	btn := ui.ButtonBase(c).
+		Label(tip).
+		Tooltip(tip).
+		Height(float32(20)).
+		Padding(0, float32(6)).
+		Radius(float32(4)).
+		Background(presentation.ColorWarningFill).
+		Border(1, presentation.ColorWarningBorder).
+		AlignItems(ui.Center).
+		Gap(float32(4)).
+		Shrink(0).
+		Transition(presentation.HoverTransition).
+		Cursor(ui.CursorPointer)
+	switch {
+	case btn.Pressed():
+		btn = btn.Background(presentation.ColorWarningPressed)
+	case btn.Hovered() || btn.Focused():
+		btn = btn.Background(presentation.ColorWarningHover)
+	}
+	btn = presentation.ApplyPressFeedback(btn)
+	btn.Children(func() {
+		ui.Text(c, "!").
+			FontSize(float32(10.5)).
+			FontWeight(700).
+			Font(presentation.MonoFontFamily).
+			TextColor(presentation.ColorWarning).
+			SingleLine()
+		if clock != "" {
+			ui.Text(c, clock).
+				FontSize(float32(10)).
+				Font(presentation.MonoFontFamily).
+				TextColor(presentation.ColorWarning).
+				SingleLine()
+		}
+	})
+	if btn.Clicked() {
+		s.RefreshPanelAsync(view.Panel.ID, true)
 	}
 }
 

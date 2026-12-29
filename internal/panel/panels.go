@@ -577,15 +577,25 @@ func (p *Panels) NeedsRefresh(panelID string) bool {
 // 同一面板的并发调用合并为一次请求；失败保留最后良好快照并记住，直到某次尝试成功。
 // 伴随错误返回的快照是上一次的良好快照，或空。
 //
+// failureBackoffResetter 是可选接口，供带失败退避的本地 CLI Provider 在用户显式手动刷新时解除退避。
+type failureBackoffResetter interface {
+	ResetFailureBackoff()
+}
+
 // 被用户关闭的面板完全不会被询问，即使有东西调用到这里：关闭即无请求，
 // 而对于凭据是他人登录的面板，这意味着不读取登录文件。
 func (p *Panels) Refresh(ctx context.Context, panelID string) (domain.Snapshot, error) {
+	return p.refresh(ctx, panelID, true)
+}
+
+func (p *Panels) refresh(ctx context.Context, panelID string, clearFailureBackoff bool) (domain.Snapshot, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	p.mu.Lock()
 	def, known := p.byID[panelID]
 	running := p.inflight[panelID]
+	hadErr := p.lastErr[panelID] != nil
 	on := known && p.onLocked(def)
 	if known && on && def.RemoteOnly {
 		existing := p.cache[panelID].snapshot
@@ -625,6 +635,14 @@ func (p *Panels) Refresh(ctx context.Context, panelID string) (domain.Snapshot, 
 	}
 	p.inflight[panelID] = call
 	p.mu.Unlock()
+
+	if clearFailureBackoff && hadErr {
+		if provider, err := p.registry.Provider(def.Panel.ProviderID); err == nil {
+			if resetter, ok := provider.(failureBackoffResetter); ok {
+				resetter.ResetFailureBackoff()
+			}
+		}
+	}
 
 	snapshot, err := p.fetch(ctx, def)
 
@@ -695,7 +713,7 @@ func (p *Panels) RefreshIfNeeded(ctx context.Context, panelID string) (domain.Sn
 	if fresh && !running {
 		return entry.snapshot, false, nil
 	}
-	snapshot, err := p.Refresh(ctx, panelID)
+	snapshot, err := p.refresh(ctx, panelID, false)
 	return snapshot, true, err
 }
 

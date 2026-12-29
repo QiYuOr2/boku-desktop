@@ -92,19 +92,38 @@ func (s *State) PageViewWithCaption(c *ui.Context, caption func(*ui.Context)) {
 						caption(c)
 					})
 				}
-				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Box(c).FillWidth().Grow(1).MinHeight(0).Clip().Children(func() {
 					if s.svc == nil {
 						s.unavailableView(c, p)
 						return
 					}
+					dir := 1
+					modeKey := "diary-mode-timeline"
 					switch s.mode {
+					case modeTimeline:
+						dir = -1
 					case modeDetail:
-						s.detailView(c, p, dark, hasCaption)
+						modeKey = "diary-mode-detail"
+						if s.currentEntry != nil {
+							modeKey += "-" + s.currentEntry.ID
+						}
 					case modeEditor:
-						s.editorView(c, p, dark, hasCaption)
-					default:
-						s.timelineView(c, p, hasCaption)
+						modeKey = "diary-mode-editor-" + s.ed.id
 					}
+					ui.Column(c).
+						Key(modeKey).
+						Fill().
+						Transition(presentation.DirectionalPageTransition(dir, false)).
+						Children(func() {
+							switch s.mode {
+							case modeDetail:
+								s.detailView(c, p, dark, hasCaption)
+							case modeEditor:
+								s.editorView(c, p, dark, hasCaption)
+							default:
+								s.timelineView(c, p, hasCaption)
+							}
+						})
 				})
 			})
 		})
@@ -184,8 +203,10 @@ func (s *State) sidebarView(c *ui.Context, p diaryPalette, compactTop bool) {
 			// 本月统计与连续天数。
 			monthTotal := diary.MonthCount(s.dayCounts, s.shownMonth)
 			streak := diary.Streak(s.dayCounts, today)
-			statsText := fmt.Sprintf("本月 %d 篇 · 连续 %d 天", monthTotal, streak)
-			ui.Text(c, statsText).FontSize(11.5).TextColor(p.secondary).SingleLine()
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Text(c, fmt.Sprintf("本月 %d 篇", monthTotal)).FontSize(11.5).TextColor(p.secondary).SingleLine()
+				ui.Text(c, fmt.Sprintf("连续 %d 天", streak)).FontSize(11.5).TextColor(p.secondary).SingleLine()
+			})
 
 			// 搜索框。
 			ui.Row(c).FillWidth().
@@ -395,14 +416,18 @@ func (s *State) syncFooterView(c *ui.Context, p diaryPalette) {
 }
 
 func (s *State) timelineFilterControls(c *ui.Context, p diaryPalette, today diary.DateKey, query string) {
-	heading := s.selectedDate.DisplayMonthDay()
-	if s.selectedDate == today || s.selectedDate == today.AddDays(-1) {
-		heading = s.selectedDate.DisplayHeading(today) + " · " + s.selectedDate.DisplayMonthDay()
-	}
-	if query != "" {
-		heading = fmt.Sprintf("搜索“%s” · %d 篇", query, len(s.entries))
-	}
-	ui.Text(c, heading).FontSize(14).FontWeight(600).TextColor(p.ink).SingleLine().Shrink(0)
+	ui.Row(c).AlignItems(ui.Baseline).Gap(8).Shrink(0).Children(func() {
+		switch {
+		case query != "":
+			ui.Text(c, fmt.Sprintf("搜索“%s”", query)).FontSize(14).FontWeight(600).TextColor(p.ink).SingleLine()
+			ui.Text(c, fmt.Sprintf("%d 篇", len(s.entries))).FontSize(12).TextColor(p.secondary).SingleLine()
+		case s.selectedDate == today || s.selectedDate == today.AddDays(-1):
+			ui.Text(c, s.selectedDate.DisplayHeading(today)).FontSize(14).FontWeight(600).TextColor(p.ink).SingleLine()
+			ui.Text(c, s.selectedDate.DisplayMonthDay()).FontSize(12).TextColor(p.secondary).SingleLine()
+		default:
+			ui.Text(c, s.selectedDate.DisplayMonthDay()).FontSize(14).FontWeight(600).TextColor(p.ink).SingleLine()
+		}
+	})
 	if query != "" {
 		if presentation.TextAction(c, "清除搜索", p.secondary).Clicked() {
 			s.ClearSearch()
@@ -457,8 +482,10 @@ func (s *State) timelineView(c *ui.Context, p diaryPalette, compactTop bool) {
 				}
 
 				groups := groupEntriesByDay(s.entries)
+				cardIdx := 0
 				for _, g := range groups {
-					s.dayGroupView(c, p, g, today)
+					s.dayGroupView(c, p, g, today, cardIdx)
+					cardIdx += len(g.entries)
 				}
 
 				if s.hasMore {
@@ -521,7 +548,7 @@ func groupEntriesByDay(entries []diary.Entry) []dayGroup {
 	return groups
 }
 
-func (s *State) dayGroupView(c *ui.Context, p diaryPalette, g dayGroup, today diary.DateKey) {
+func (s *State) dayGroupView(c *ui.Context, p diaryPalette, g dayGroup, today diary.DateKey, startIdx int) {
 	c.Key(g.date.String())
 	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(16).Children(func() {
 		// 左侧日期列（对齐 Apple DiaryTimeline 48pt 宽）。
@@ -537,14 +564,14 @@ func (s *State) dayGroupView(c *ui.Context, p diaryPalette, g dayGroup, today di
 
 		// 右侧卡片列。
 		ui.Column(c).Grow(1).Gap(10).Children(func() {
-			for _, entry := range g.entries {
-				s.timelineCardView(c, p, entry)
+			for i, entry := range g.entries {
+				s.timelineCardView(c, p, entry, startIdx+i)
 			}
 		})
 	})
 }
 
-func (s *State) timelineCardView(c *ui.Context, p diaryPalette, entry diary.Entry) {
+func (s *State) timelineCardView(c *ui.Context, p diaryPalette, entry diary.Entry, idx int) {
 	c.Key(entry.ID)
 	title := strings.TrimSpace(entry.Title)
 	summary := diary.Summary(entry.Markdown, 140)
@@ -557,11 +584,12 @@ func (s *State) timelineCardView(c *ui.Context, p diaryPalette, entry diary.Entr
 		Border(1, p.rule).
 		Radius(presentation.RadiusPanel).
 		Padding(14, 16, 14, 16).
-		Transition(presentation.HoverTransition).
+		Transition(presentation.StaggerListRowTransition(idx)).
 		Cursor(ui.CursorPointer))
 	if card.Hovered() {
 		card.Border(1, p.accent)
 	}
+	card = presentation.ApplyCardPressFeedback(card)
 
 	card.Children(func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {

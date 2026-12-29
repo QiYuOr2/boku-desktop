@@ -233,8 +233,18 @@ func (s *State) PageView(c *ui.Context, design presentation.ClipboardDesign) {
 
 	entries := s.clipboardHistory()
 	s.pruneImageCache(entries)
+	dlDone, dlTotal, dlActive := int64(0), int64(0), false
+	if s.clipboard != nil {
+		dlDone, dlTotal, dlActive = s.clipboard.DownloadProgress()
+	}
+	dlPct := s.stepDownloadProgress(c, dlDone, dlTotal, dlActive)
 	if len(entries) == 0 {
-		ui.Column(c).Fill().Background(presentation.ColorCanvas).Center().Children(func() {
+		ui.Column(c).Fill().Background(presentation.ColorCanvas).Center().Gap(float32(16)).Children(func() {
+			if dlActive {
+				ui.Box(c).Width(float32(320)).Padding(float32(12), float32(16)).Radius(presentation.RadiusPanel).Background(presentation.ColorSurface).Border(1, presentation.ColorBorder).Children(func() {
+					s.transferProgressStrip(c, "正在下载云端图片", dlDone, dlTotal, dlPct, "图片下载进度")
+				})
+			}
 			presentation.EmptyState(c, "还没有剪贴板记录", "复制一段内容后再回来查看。", nil)
 		})
 		return
@@ -268,29 +278,49 @@ func (s *State) PageView(c *ui.Context, design presentation.ClipboardDesign) {
 			BorderWidth(0, 1, 0, 0).
 			BorderColor(presentation.ColorBorder).
 			Children(func() {
-				ui.Scroll(c).Fill().Children(func() {
+				if dlActive {
+					ui.Column(c).
+						Key("clip-download-progress").
+						FillWidth().
+						Shrink(0).
+						Padding(float32(10), float32(12)).
+						Background(presentation.ColorSurface).
+						Transition(presentation.RevealTransition()).
+						Children(func() {
+							s.transferProgressStrip(c, "正在下载云端图片", dlDone, dlTotal, dlPct, "图片下载进度")
+						})
+					presentation.RowDivider(c)
+				}
+				ui.Scroll(c).FillWidth().Grow(1).Children(func() {
 					ui.Column(c).FillWidth().Padding(float32(10)).Gap(float32(6)).Children(func() {
-						for _, entry := range entries {
-							s.masterListRow(c, entry, entry.ID == selected.ID)
+						for idx, entry := range entries {
+							s.masterListRow(c, entry, idx, entry.ID == selected.ID)
 						}
 					})
 				})
 			})
 
 		// 右侧完整内容预览与复制面板。
-		ui.Column(c).
+		ui.Box(c).
 			FillHeight().
 			Grow(1).
 			MinWidth(0).
+			Clip().
 			Background(presentation.ColorCanvas).
 			Padding(float32(18), float32(22)).
 			Children(func() {
-				s.detailPreviewPane(c, selected, preview)
+				ui.Column(c).
+					Key("clip-detail-" + selected.ID).
+					Fill().
+					Transition(presentation.DetailPaneTransition()).
+					Children(func() {
+						s.detailPreviewPane(c, selected, preview)
+					})
 			})
 	})
 }
 
-func (s *State) masterListRow(c *ui.Context, entry domain.ClipboardEntry, selected bool) {
+func (s *State) masterListRow(c *ui.Context, entry domain.ClipboardEntry, idx int, selected bool) {
 	c.Key("clip-master-" + entry.ID)
 	_, _, mark := s.kindTint(entry)
 	justCopied := entry.ID == s.copiedEntry
@@ -300,7 +330,7 @@ func (s *State) masterListRow(c *ui.Context, entry domain.ClipboardEntry, select
 		FillWidth().
 		Padding(float32(10), float32(12)).
 		Radius(presentation.RadiusPanel).
-		Transition(presentation.HoverTransition).
+		Transition(presentation.StaggerListRowTransition(idx)).
 		Cursor(ui.CursorPointer)
 	switch {
 	case selected:
@@ -312,24 +342,37 @@ func (s *State) masterListRow(c *ui.Context, entry domain.ClipboardEntry, select
 	default:
 		btn = btn.Background(ui.Transparent)
 	}
+	btn = presentation.ApplyCardPressFeedback(btn)
 
 	btn.Children(func() {
 		ui.Column(c).FillWidth().Gap(float32(6)).Children(func() {
-			lineText := entry.Line()
-			if entry.Kind == domain.ClipKindImage {
-				lineText = "剪贴板图片"
-				if entry.ImageBytes > 0 {
-					lineText = "图片 · " + ByteSize(entry.ImageBytes)
+			if entry.Kind == domain.ClipKindImage && entry.ImageBytes > 0 {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+					ui.Text(c, "图片").
+						FontSize(float32(12.5)).
+						LineHeight(1.45).
+						TextColor(presentation.ColorText).
+						SingleLine()
+					ui.Text(c, ByteSize(entry.ImageBytes)).
+						FontSize(float32(11.5)).
+						Font(presentation.MonoFontFamily).
+						TextColor(presentation.ColorTextMuted).
+						SingleLine()
+				})
+			} else {
+				lineText := entry.Line()
+				if entry.Kind == domain.ClipKindImage {
+					lineText = "剪贴板图片"
 				}
-			}
-			txt := ui.Text(c, lineText).
-				FillWidth().
-				FontSize(float32(12.5)).
-				LineHeight(1.45).
-				MaxLines(2).
-				TextColor(presentation.ColorText)
-			if entry.Kind == domain.ClipKindCode || entry.Kind == domain.ClipKindJSON || entry.Kind == domain.ClipKindURL {
-				txt.Font(presentation.MonoFontFamily).FontSize(float32(11.5))
+				txt := ui.Text(c, lineText).
+					FillWidth().
+					FontSize(float32(12.5)).
+					LineHeight(1.45).
+					MaxLines(2).
+					TextColor(presentation.ColorText)
+				if entry.Kind == domain.ClipKindCode || entry.Kind == domain.ClipKindJSON || entry.Kind == domain.ClipKindURL {
+					txt.Font(presentation.MonoFontFamily).FontSize(float32(11.5))
+				}
 			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
 				if mark != nil {
@@ -411,13 +454,29 @@ func (s *State) detailPreviewPane(c *ui.Context, entry domain.ClipboardEntry, pr
 						TextColor(presentation.ColorTextMuted).
 						SingleLine()
 					if metaExtra != "" {
-						ui.Text(c, "· "+metaExtra).
+						ui.Text(c, metaExtra).
 							FontSize(float32(11.5)).
 							Font(presentation.MonoFontFamily).
 							TextColor(presentation.ColorTextFaint).
 							SingleLine()
 					}
 					ui.Spacer(c)
+					if entry.Kind != domain.ClipKindFile && s.clipboard != nil && s.clipboard.CloudSyncReady() {
+						sendLabel := "发送到云端"
+						switch {
+						case s.sendingEntry == entry.ID:
+							if entry.Kind == domain.ClipKindImage {
+								sendLabel = fmt.Sprintf("上传中 %d%%", int64(s.uploadDisplayPct+0.5))
+							} else {
+								sendLabel = "发送中…"
+							}
+						case s.sentEntry == entry.ID:
+							sendLabel = "已发送"
+						}
+						if presentation.CardButton(c, sendLabel, presentation.ButtonSecondary).Clicked() {
+							s.sendEntryToCloud(entry)
+						}
+					}
 					copyLabel := "复制"
 					if justCopied {
 						copyLabel = "已复制"
@@ -426,6 +485,33 @@ func (s *State) detailPreviewPane(c *ui.Context, entry domain.ClipboardEntry, pr
 						s.copyEntry(entry)
 					}
 				})
+			if s.sendingEntry == entry.ID && entry.Kind == domain.ClipKindImage {
+				upPct := s.stepUploadProgress(c)
+				stage := s.uploadStage
+				if stage == "" {
+					stage = "正在上传图片"
+				}
+				ui.Column(c).
+					Key("clip-upload-progress").
+					FillWidth().
+					Shrink(0).
+					Padding(float32(0), float32(16), float32(12), float32(16)).
+					Transition(presentation.RevealTransition()).
+					Children(func() {
+						s.transferProgressStrip(c, stage, s.uploadDone, s.uploadTotal, upPct, "图片上传进度")
+					})
+			}
+			if s.sendError != "" {
+				ui.Column(c).
+					Key("clip-send-error").
+					FillWidth().
+					Shrink(0).
+					Padding(float32(0), float32(16), float32(8), float32(16)).
+					Transition(presentation.RevealTransition()).
+					Children(func() {
+						s.design.Notice(c, true, s.sendError)
+					})
+			}
 			presentation.RowDivider(c)
 			// 预览区正文。
 			ui.Scroll(c).FillWidth().Grow(1).Children(func() {
@@ -851,4 +937,126 @@ func copiedDateTime(at, now time.Time) string {
 		return local.Format("01-02 15:04")
 	}
 	return local.Format("2006-01-02 15:04")
+}
+
+func formatTransferBytes(n int64) string {
+	switch {
+	case n < 0:
+		return "0 B"
+	case n < 1024:
+		return fmt.Sprintf("%d B", n)
+	case n < 1024*1024:
+		return fmt.Sprintf("%.0f KB", float64(n)/1024)
+	default:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
+	}
+}
+
+func (s *State) stepUploadProgress(c *ui.Context) int64 {
+	if s.uploadTargetPct < s.uploadCeilingPct {
+		gap := s.uploadCeilingPct - s.uploadTargetPct
+		step := gap * 0.04
+		if step < 0.15 {
+			step = 0.15
+		}
+		s.uploadTargetPct += step
+		if s.uploadTargetPct > s.uploadCeilingPct {
+			s.uploadTargetPct = s.uploadCeilingPct
+		}
+	}
+	if s.uploadDisplayPct < s.uploadTargetPct {
+		diff := s.uploadTargetPct - s.uploadDisplayPct
+		step := diff * 0.24
+		if step < 0.4 {
+			step = 0.4
+		}
+		s.uploadDisplayPct += step
+		if s.uploadDisplayPct > s.uploadTargetPct {
+			s.uploadDisplayPct = s.uploadTargetPct
+		}
+	}
+	if s.uploadDisplayPct < 100 && (s.uploadDisplayPct < s.uploadTargetPct-0.1 || s.uploadTargetPct < s.uploadCeilingPct-0.1) {
+		c.After(28 * time.Millisecond)
+	}
+	pct := int64(s.uploadDisplayPct + 0.5)
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	return pct
+}
+
+func (s *State) stepDownloadProgress(c *ui.Context, done, total int64, active bool) int64 {
+	if !active {
+		s.dlDisplayPct = 0
+		return 0
+	}
+	target := float64(12)
+	if total > 0 {
+		raw := float64(done) / float64(total)
+		if raw > 1 {
+			raw = 1
+		}
+		target = 12 + raw*86
+	}
+	if s.dlDisplayPct < 4 {
+		s.dlDisplayPct = 4
+	}
+	if s.dlDisplayPct < target {
+		diff := target - s.dlDisplayPct
+		step := diff * 0.26
+		if step < 0.5 {
+			step = 0.5
+		}
+		s.dlDisplayPct += step
+		if s.dlDisplayPct > target {
+			s.dlDisplayPct = target
+		}
+	} else if s.dlDisplayPct < 94 {
+		s.dlDisplayPct += 0.2
+	}
+	if s.dlDisplayPct < 98 {
+		c.After(28 * time.Millisecond)
+	}
+	pct := int64(s.dlDisplayPct + 0.5)
+	if pct > 100 {
+		pct = 100
+	}
+	return pct
+}
+
+func (s *State) transferProgressStrip(c *ui.Context, label string, done, total, pct int64, meterName string) {
+	sizeDetail := ""
+	switch {
+	case total > 0:
+		sizeDetail = formatTransferBytes(done) + " / " + formatTransferBytes(total)
+	case done > 0:
+		sizeDetail = formatTransferBytes(done)
+	}
+	ui.Column(c).FillWidth().Gap(float32(6)).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+			ui.Text(c, label).
+				FontSize(float32(11.5)).
+				FontWeight(500).
+				TextColor(presentation.ColorTextMuted).
+				SingleLine()
+			ui.Spacer(c)
+			if sizeDetail != "" {
+				ui.Text(c, sizeDetail).
+					FontSize(float32(11)).
+					Font(presentation.MonoFontFamily).
+					TextColor(presentation.ColorTextFaint).
+					SingleLine()
+			}
+			ui.Text(c, fmt.Sprintf("%d%%", pct)).
+				FontSize(float32(11)).
+				FontWeight(600).
+				Font(presentation.MonoFontFamily).
+				TextColor(presentation.ColorBrand).
+				SingleLine()
+		})
+		presentation.ProgressBarSized(c, pct, presentation.ColorBrand, float32(6), "", meterName)
+	})
 }

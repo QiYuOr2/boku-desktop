@@ -52,6 +52,12 @@ func (s *State) SettingsView(c *ui.Context, head *ui.Handle, design presentation
 
 				presentation.SettingsDivider(c)
 
+				cloudSync := settings.CloudSync
+				cloudSyncNote := "新复制的文本自动同步到云端（遵循上方记录范围，7 天过期）；图片需在历史页手动发送。"
+				presentation.SettingsSwitchRow(c, "自动同步文本到云端", cloudSyncNote, &cloudSync, s.setClipboardCloudSync)
+
+				presentation.SettingsDivider(c)
+
 				presentation.SettingsControlRow(c, "历史记录", "", func() {
 					if button := s.historyButton(c); button.Clicked() {
 						s.openHistory()
@@ -68,26 +74,28 @@ func (s *State) SettingsView(c *ui.Context, head *ui.Handle, design presentation
 
 // historyButton 是打开剪贴板历史的紧凑尾部动作。
 func (s *State) historyButton(c *ui.Context) ui.Element {
-	b := ui.ButtonBase(c).Label("打开剪贴板历史").
+	b := presentation.ControlElevation(ui.ButtonBase(c).Label("打开剪贴板历史").
 		Height(s.design.HeightControl).
-		Padding(0, float32(12)).
+		Padding(0, float32(10)).
 		Radius(s.design.RadiusField).
 		Background(s.design.ColorSurface).
 		Border(1, s.design.ColorBorder).
-		Cursor(ui.CursorPointer)
+		Transition(presentation.HoverTransition).
+		Cursor(ui.CursorPointer))
 	switch {
 	case b.Pressed():
 		b = b.Background(s.design.ColorActive)
 	case b.Hovered() || b.Focused():
 		b = b.Background(s.design.ColorHover)
 	}
+	b = presentation.ApplyPressFeedback(b)
 	b.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(float32(6)).Children(func() {
 			ui.Icon(c, s.design.Mark).
-				Size(float32(16), float32(16)).
+				Size(float32(14), float32(14)).
 				Shrink(0).
 				TextColor(s.design.ColorTextMuted)
-			ui.Text(c, "打开剪贴板历史").FontSize(s.design.SizeFine).FontWeight(500).TextColor(presentation.ColorText).SingleLine()
+			ui.Text(c, "打开剪贴板历史").FontSize(float32(12.5)).FontWeight(500).TextColor(presentation.ColorText).SingleLine()
 		})
 	})
 	return b
@@ -141,6 +149,17 @@ func (s *State) setClipboardHistorySize(size int) {
 	err := s.clipboard.SetHistorySize(context.Background(), size)
 	if err != nil {
 		s.clipboardStatus = "没能写进设置文件：" + s.design.FriendlyError(err) + "（本次运行内已生效）"
+	}
+	s.host.Refresh()
+}
+
+// setClipboardCloudSync 切换自动同步文本到云端。
+func (s *State) setClipboardCloudSync(enabled bool) {
+	err := s.clipboard.SetCloudSync(context.Background(), enabled)
+	if err != nil {
+		s.clipboardStatus = "开关没能写进设置文件：" + s.design.FriendlyError(err) + "（本次运行内已生效）"
+	} else {
+		s.clipboardStatus = ""
 	}
 	s.host.Refresh()
 }

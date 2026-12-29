@@ -97,12 +97,12 @@ func InputFrame(c *ui.Context, input ui.Element) ui.Element {
 	return RecessedTrack(input.
 		FillWidth().
 		Height(HeightControl).
-		Padding(0, float32(12)).
+		Padding(0, float32(10)).
 		Radius(RadiusField).
 		Background(ColorField).
 		Border(1, ColorBorder).
-		FontSize(SizeBody).
-		FixedLineHeight(InputLineHeight(SizeBody)).
+		FontSize(float32(13)).
+		FixedLineHeight(InputLineHeight(13)).
 		TextColor(ColorInputValue))
 }
 
@@ -120,7 +120,7 @@ func InputLineHeight(fontSize float32) float32 {
 func FieldFrame(c *ui.Context, input ui.Element) ui.Element {
 	return input.
 		Height(HeightCardControl).
-		Padding(0, float32(12)).
+		Padding(0, float32(10)).
 		Radius(RadiusField).
 		Background(ColorField).
 		Border(1, ColorBorder).

@@ -42,6 +42,7 @@ import (
 	"boku/internal/preferences"
 	preferencesui "boku/internal/preferences/ui"
 	"boku/internal/presentation"
+	tokensciui "boku/internal/tokensci/ui"
 	"boku/internal/translate"
 	translateui "boku/internal/translate/ui"
 	updateui "boku/internal/update/ui"
@@ -71,6 +72,7 @@ type Deps struct {
 	Panels   *panel.Panels
 	Anime    AnimeService
 	Bilibili BilibiliService
+	TokensCI tokensciui.Service
 	Secrets  *credential.Secrets
 	// Clipboard 读写的系统剪贴板。没有它的 State 不绘制快捷窗口的剪贴板行，也不绘制历史窗口。
 	Clipboard *clipboard.Clipboard
@@ -171,6 +173,7 @@ type settingsNavState struct {
 	settingsScroll     ui.ScrollState
 	settingsTab        settingsTabKind
 	settingsSection    settingsSectionKind
+	settingsSectionDir int
 	settingsReveal     *settingsSectionKind
 	settingsAiming     bool
 	settingsAimAt      settingsSectionKind
@@ -185,8 +188,10 @@ type State struct {
 	panelUI              *panelui.State
 	animeService         AnimeService
 	bilibiliService      BilibiliService
+	tokensciService      tokensciui.Service
 	animeUI              *animeui.ViewModel
 	bilibiliUI           *bilibiliui.ViewModel
+	tokensciUI           *tokensciui.State
 	secretService        *credential.Secrets
 	credentialUI         *credentialui.State
 	clipboard            *clipboard.Clipboard
@@ -196,6 +201,7 @@ type State struct {
 	translate            *translate.Translate
 	translationUI        *translateui.State
 	toolsTab             toolsTabKind
+	toolsTabDir          int
 	flashUI              *flashui.State
 	diaryUI              *diaryui.State
 	liveUI               *liveui.State
@@ -229,6 +235,7 @@ type State struct {
 	panelInjectedDark      bool
 	mainWindow             *mygo.Window
 	mainPage               presentation.PageTarget
+	mainPageDir            int
 	customTitleBarOverride *bool
 	flashCapture           *mygo.Window
 	ownServices            func() error
@@ -286,6 +293,7 @@ func New(app *mygo.Application, deps Deps) (*State, error) {
 		panelService:         deps.Panels,
 		animeService:         deps.Anime,
 		bilibiliService:      deps.Bilibili,
+		tokensciService:      deps.TokensCI,
 		animeUI:              animeui.New(deps.Anime),
 		bilibiliUI:           bilibiliui.New(deps.Bilibili),
 		secretService:        deps.Secrets,
@@ -364,6 +372,9 @@ func (s *State) initFeatureUIs(deps Deps) {
 		QRPhoneMark:     s.qrPhoneMark,
 		QRTextMark:      s.historyText,
 	})
+	if deps.TokensCI != nil {
+		s.tokensciUI = tokensciui.New(deps.TokensCI, s.featureHost())
+	}
 	catalog := s.panelCatalog()
 	s.panelUI = panelui.New(deps.Panels, s.featureHost(), s.openSettings, s.gaugeMark, s.refreshMark, catalog)
 	s.preferencesUI = preferencesui.New(deps.Autostart, s.featureHost())
@@ -561,6 +572,9 @@ func (s *State) refreshAsync(force bool) {
 	}
 	s.animeUI.RefreshAsync(false)
 	s.bilibiliUI.RefreshAsync(false)
+	if s.tokensciUI != nil {
+		s.tokensciUI.RefreshAsync(false)
+	}
 }
 
 // SetRemoteSyncState 在主线程更新面板快照与游戏时长云同步的实时状态，驱动看板顶栏同步指示器。
@@ -582,6 +596,9 @@ func (s *State) refreshAllManual() {
 	}
 	s.animeUI.RefreshAsync(true)
 	s.bilibiliUI.RefreshAsync(true)
+	if s.tokensciUI != nil {
+		s.tokensciUI.RefreshAsync(true)
+	}
 	if s.syncRemote != nil {
 		s.syncRemote()
 	}
@@ -600,6 +617,11 @@ func (s *State) anyRefreshing() bool {
 	}
 	if s.bilibiliService != nil {
 		if _, _, loading, _ := s.bilibiliService.View(); loading {
+			return true
+		}
+	}
+	if s.tokensciService != nil {
+		if _, _, _, loading, _ := s.tokensciService.View(); loading {
 			return true
 		}
 	}

@@ -446,7 +446,7 @@ func (s *State) flyoutFooter(c *ui.Context) {
 		Children(func() {
 			openBtn := ui.ButtonBase(c).
 				Label("打开主窗口").
-				Tooltip("打开主窗口 · "+s.versionLine()).
+				Tooltip("打开主窗口  "+s.versionLine()).
 				Radius(float32(5)).
 				Padding(float32(4), float32(7)).
 				Transition(presentation.HoverTransition).

@@ -328,39 +328,48 @@ func (s *State) TranslationHistoryView(c *ui.Context) {
 				}
 				ui.Scroll(c).FillWidth().Grow(1).Children(func() {
 					ui.Column(c).FillWidth().Padding(float32(10)).Gap(float32(6)).Children(func() {
-						for _, entry := range entries {
+						for idx, entry := range entries {
 							isSelected := selected != nil && entry.ID == selected.ID
-							s.translationMasterRow(c, entry, isSelected)
+							s.translationMasterRow(c, entry, idx, isSelected)
 						}
 					})
 				})
 			})
 
 		// 右侧完整原文/译文对照预览区。
-		ui.Column(c).
+		ui.Box(c).
 			FillHeight().
 			Grow(1).
 			MinWidth(0).
+			Clip().
 			Background(presentation.ColorCanvas).
 			Padding(float32(18), float32(22)).
 			Children(func() {
 				if selected == nil {
-					presentation.EmptyState(c, "选择一条翻译记录查看详情", "", nil)
+					ui.Column(c).Key("tr-detail-empty").Fill().Transition(presentation.DetailPaneTransition()).Children(func() {
+						presentation.EmptyState(c, "选择一条翻译记录查看详情", "", nil)
+					})
 					return
 				}
-				s.translationDetailPane(c, *selected)
+				ui.Column(c).
+					Key("tr-detail-" + selected.ID).
+					Fill().
+					Transition(presentation.DetailPaneTransition()).
+					Children(func() {
+						s.translationDetailPane(c, *selected)
+					})
 			})
 	})
 }
 
-func (s *State) translationMasterRow(c *ui.Context, entry translate.HistoryEntry, selected bool) {
+func (s *State) translationMasterRow(c *ui.Context, entry translate.HistoryEntry, idx int, selected bool) {
 	c.Key("tr-master-" + entry.ID)
 	btn := ui.ButtonBase(c).
 		Label(entry.TranslatedText).
 		FillWidth().
 		Padding(float32(10), float32(12)).
 		Radius(presentation.RadiusPanel).
-		Transition(presentation.HoverTransition).
+		Transition(presentation.StaggerListRowTransition(idx)).
 		Cursor(ui.CursorPointer)
 	switch {
 	case selected:
@@ -372,6 +381,7 @@ func (s *State) translationMasterRow(c *ui.Context, entry translate.HistoryEntry
 	default:
 		btn = btn.Background(ui.Transparent)
 	}
+	btn = presentation.ApplyCardPressFeedback(btn)
 	btn.Children(func() {
 		ui.Column(c).FillWidth().Gap(float32(5)).Children(func() {
 			ui.Text(c, strings.TrimSpace(entry.TranslatedText)).
@@ -387,12 +397,7 @@ func (s *State) translationMasterRow(c *ui.Context, entry translate.HistoryEntry
 				SingleLine().
 				TextColor(presentation.ColorTextMuted)
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
-				ui.Text(c, translationCardFooterMeta(entry)).
-					FontSize(float32(10.5)).
-					TextColor(presentation.ColorTextFaint).
-					SingleLine().
-					Grow(1).
-					MinWidth(0)
+				translationMetaRow(c, translationCardFooterMetaParts(entry), float32(10.5))
 				ui.Text(c, formatHistoryTime(entry.CreatedAt)).
 					FontSize(float32(10.5)).
 					Font(presentation.MonoFontFamily).
@@ -553,12 +558,7 @@ func (s *State) translationHistoryCard(c *ui.Context, entry translate.HistoryEnt
 			AlignItems(ui.Center).
 			Gap(float32(8)).
 			Children(func() {
-				ui.Text(c, translationCardFooterMeta(entry)).
-					FontSize(presentation.SizeFine).
-					TextColor(presentation.ColorTextFaint).
-					SingleLine().
-					Grow(1).
-					MinWidth(0)
+				translationMetaRow(c, translationCardFooterMetaParts(entry), presentation.SizeFine)
 
 				if hot {
 					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(4)).Children(func() {
@@ -596,7 +596,7 @@ func (s *State) translationHistoryCard(c *ui.Context, entry translate.HistoryEnt
 	})
 }
 
-func translationCardFooterMeta(entry translate.HistoryEntry) string {
+func translationCardFooterMetaParts(entry translate.HistoryEntry) []string {
 	parts := make([]string, 0, 3)
 	if entry.TargetLang != domain.LangUnknown {
 		if entry.SourceLang != domain.LangUnknown {
@@ -612,9 +612,29 @@ func translationCardFooterMeta(entry translate.HistoryEntry) string {
 		parts = append(parts, name)
 	}
 	if len(parts) == 0 {
-		return "翻译"
+		return []string{"翻译"}
 	}
-	return strings.Join(parts, " · ")
+	return parts
+}
+
+func translationCardFooterMeta(entry translate.HistoryEntry) string {
+	return strings.Join(translationCardFooterMetaParts(entry), "  ")
+}
+
+func translationMetaRow(c *ui.Context, parts []string, fontSize float32) {
+	ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(float32(8)).Clip().Children(func() {
+		for i, part := range parts {
+			txt := ui.Text(c, part).
+				FontSize(fontSize).
+				TextColor(presentation.ColorTextFaint).
+				SingleLine()
+			if i == len(parts)-1 {
+				txt.MinWidth(0)
+			} else {
+				txt.Shrink(0)
+			}
+		}
+	})
 }
 
 func translationMasonryColumns(width float32) int {
@@ -803,7 +823,7 @@ func classifyQRPayload(text string) qrPayloadInfo {
 		}
 		detail := "无线网络配置"
 		if sec != "" {
-			detail = sec + " · 点击复制完整配置"
+			detail = sec + "  点击复制完整配置"
 		}
 		return qrPayloadInfo{
 			kind:      "Wi-Fi",
@@ -819,7 +839,7 @@ func classifyQRPayload(text string) qrPayloadInfo {
 		if primary == "" {
 			primary = "二步验证密钥"
 		}
-		secondary := "验证器配置 · 点击复制"
+		secondary := "验证器配置  点击复制"
 		if issuer != "" && account != "" && account != issuer {
 			secondary = account
 		}
@@ -1244,7 +1264,7 @@ func translationHistoryMeta(entry translate.HistoryEntry) string {
 		parts = append(parts, name)
 	}
 	parts = append(parts, formatHistoryTime(entry.CreatedAt))
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, "  ")
 }
 
 func formatHistoryTime(at time.Time) string {

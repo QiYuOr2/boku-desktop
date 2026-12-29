@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"boku/internal/domain"
 	"boku/internal/platform/httpc"
 )
 
@@ -100,7 +102,12 @@ func (c *covers) pull(id string, done func()) {
 	}
 	c.mu.Unlock()
 	if err != nil {
-		slog.Warn("playtime cover was not saved", "app", id, "err", err)
+		var bad *domain.BadResponseError
+		if errors.As(err, &bad) && bad.HTTPStatus == 404 {
+			slog.Debug("playtime cover not found on steam", "app", id)
+		} else {
+			slog.Warn("playtime cover was not saved", "app", id, "err", err)
+		}
 	}
 	if wrote && done != nil {
 		done()

@@ -161,48 +161,54 @@ func TestUpdateVersionTrimsTheTag(t *testing.T) {
 	}
 }
 
-func TestUpdateDialogState(t *testing.T) {
+func TestUpdatePanelState(t *testing.T) {
 	cases := []struct {
 		name    string
 		state   domain.UpdateState
 		current string
-		want    updateui.DialogInfo
+		want    updateui.PanelInfo
 	}{
 		{
 			name:    "checking shows a Loading Latest version",
 			state:   domain.UpdateState{Status: domain.UpdateChecking},
 			current: "v0.1.0",
-			want:    updateui.DialogInfo{Latest: "正在获取", Status: "正在获取最新版本…", Loading: true},
+			want:    updateui.PanelInfo{Current: "0.1.0", Latest: "正在获取", Status: "正在获取最新版本…", Loading: true},
+		},
+		{
+			name:    "downloading exposes progress percentage",
+			state:   domain.UpdateState{Status: domain.UpdateDownloading, Version: "v0.2.0", Downloaded: 42, Total: 100},
+			current: "v0.1.0",
+			want:    updateui.PanelInfo{Current: "0.1.0", Latest: "0.2.0", Status: "正在下载 0.2.0… 42%", Loading: true, Percent: 42, HasPct: true},
 		},
 		{
 			name:    "up to date compares with the current version",
 			state:   domain.UpdateState{Status: domain.UpdateUpToDate},
 			current: "v0.1.0",
-			want:    updateui.DialogInfo{Latest: "0.1.0", Status: "已是最新版本"},
+			want:    updateui.PanelInfo{Current: "0.1.0", Latest: "0.1.0", Status: "已是最新版本"},
 		},
 		{
-			name:    "ready names the new version",
-			state:   domain.UpdateState{Status: domain.UpdateReady, Version: "v0.2.0"},
+			name:    "ready names the new version and trims notes",
+			state:   domain.UpdateState{Status: domain.UpdateReady, Version: "v0.2.0", Notes: "  修复若干问题  "},
 			current: "0.1.0",
-			want:    updateui.DialogInfo{Latest: "0.2.0", Status: "新版本已准备就绪"},
+			want:    updateui.PanelInfo{Current: "0.1.0", Latest: "0.2.0", Status: "新版本已准备就绪", Notes: "修复若干问题"},
 		},
 		{
 			name:    "failure does not invent a Latest version",
 			state:   domain.UpdateState{Status: domain.UpdateFailed, Detail: "网络连接被拒绝。"},
 			current: "",
-			want:    updateui.DialogInfo{Latest: "未能获取", Status: "检查更新失败：网络连接被拒绝。"},
+			want:    updateui.PanelInfo{Current: "dev", Latest: "未能获取", Status: "检查更新失败：网络连接被拒绝。"},
 		},
 		{
 			name:    "unsupported is settled instead of Loading forever",
 			state:   domain.UpdateState{Status: domain.UpdateUnsupported},
 			current: "0.1.0",
-			want:    updateui.DialogInfo{Latest: "不可用", Status: "当前构建不支持自动更新"},
+			want:    updateui.PanelInfo{Current: "0.1.0", Latest: "不可用", Status: "当前构建不支持自动更新"},
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := updateui.DialogState(c.state, c.current); got != c.want {
-				t.Errorf("updateui.DialogState(%+v, %q) = %+v, want %+v", c.state, c.current, got, c.want)
+			if got := updateui.PanelState(c.state, c.current); got != c.want {
+				t.Errorf("updateui.PanelState(%+v, %q) = %+v, want %+v", c.state, c.current, got, c.want)
 			}
 		})
 	}

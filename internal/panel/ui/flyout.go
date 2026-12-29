@@ -2,7 +2,6 @@ package ui
 
 import (
 	"github.com/egoist/mygo/ui"
-	"strconv"
 
 	"boku/internal/domain"
 	"boku/internal/panel"
@@ -51,6 +50,9 @@ func (s *State) flyoutBalanceRow(c *ui.Context, view panel.View) {
 					FontWeight(600).
 					TextColor(presentation.PanelInk).
 					SingleLine()
+				if view.Err != nil {
+					s.staleWarningBadge(c, view, "")
+				}
 			})
 			ui.Spacer(c)
 			if len(view.Metrics) > 0 {
@@ -78,9 +80,6 @@ func (s *State) flyoutBalanceRow(c *ui.Context, view panel.View) {
 					SingleLine()
 			})
 		}
-		if view.Err != nil {
-			presentation.Notice(c, presentation.NoteDanger, presentation.FriendlyError(view.Err))
-		}
 		if message := view.Snapshot.Message; message != "" {
 			presentation.Notice(c, presentation.NotePlain, message)
 		}
@@ -90,11 +89,8 @@ func (s *State) flyoutBalanceRow(c *ui.Context, view panel.View) {
 func (s *State) flyoutQuotaRow(c *ui.Context, view panel.View) {
 	mark := s.providerMark(view.Panel.ProviderID)
 	used, known := Used(view)
-	pctText := "—"
-	if known {
-		pctText = strconv.FormatInt(used, 10) + "%"
-	}
-	line := quotaTitle(read(view), view.Snapshot.ObservedAt)
+	pctText := usedPercentLabel(used, known)
+	parts := formatQuotaWindowParts(quotaTitleParts(read(view), view.Snapshot.ObservedAt), false)
 	windows := readWindows(view)
 	ui.Column(c).FillWidth().Gap(float32(5)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
@@ -114,12 +110,15 @@ func (s *State) flyoutQuotaRow(c *ui.Context, view panel.View) {
 				if plan := Account(view); plan != "" {
 					presentation.IndexTag(c, plan)
 				}
+				if view.Err != nil {
+					s.staleWarningBadge(c, view, "")
+				}
 			})
 			ui.Spacer(c)
-			ui.Text(c, pctText).FontSize(float32(14)).FontWeight(700).Font(presentation.MonoFontFamily).TextColor(presentation.PanelInk).SingleLine().Shrink(0)
+			quotaUsedText(c, used, known, float32(14), 700, 0)
 		})
-		if line != "" {
-			ui.Text(c, compactQuotaLine(line)).FontSize(float32(10)).Font(presentation.MonoFontFamily).TextColor(presentation.PanelFaint).SingleLine()
+		if len(parts) > 0 {
+			quotaMetaRow(c, parts, float32(10), false)
 		}
 		presentation.ProgressBar(c, used, mark.Bar, pctText, "已用额度")
 		for _, extra := range windows[1:] {
@@ -127,18 +126,19 @@ func (s *State) flyoutQuotaRow(c *ui.Context, view panel.View) {
 				continue
 			}
 			extraUsed := 100 - extra.remaining
-			extraPct := strconv.FormatInt(extraUsed, 10) + "%"
+			extraPct := usedPercentLabel(extraUsed, true)
+			extraParts := formatQuotaWindowParts(quotaTitleParts(extra, view.Snapshot.ObservedAt), false)
 			ui.Column(c).FillWidth().Gap(float32(4)).Padding(float32(3), 0, 0, 0).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, quotaTitle(extra, view.Snapshot.ObservedAt)).FontSize(float32(10.5)).Font(presentation.MonoFontFamily).TextColor(presentation.PanelFaint).SingleLine()
-					ui.Spacer(c)
-					ui.Text(c, extraPct).FontSize(float32(11)).FontWeight(600).Font(presentation.MonoFontFamily).TextColor(presentation.PanelInk).SingleLine().Shrink(0)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+					if len(extraParts) > 0 {
+						quotaMetaRow(c, extraParts, float32(10.5), true)
+					} else {
+						ui.Spacer(c)
+					}
+					quotaUsedText(c, extraUsed, true, float32(11), 600, 0)
 				})
 				presentation.ProgressBar(c, extraUsed, presentation.ColorText, extraPct, "附加周期已用额度")
 			})
-		}
-		if view.Err != nil {
-			presentation.Notice(c, presentation.NoteDanger, presentation.FriendlyError(view.Err))
 		}
 		if message := view.Snapshot.Message; message != "" {
 			presentation.Notice(c, presentation.NotePlain, message)

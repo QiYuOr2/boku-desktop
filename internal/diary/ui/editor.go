@@ -426,7 +426,7 @@ func (s *State) editorInlinePanel(c *ui.Context, p diaryPalette, dark bool) {
 		case panelLocation:
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, "地点").FontSize(12.5).TextColor(p.secondary).SingleLine()
-				inp := presentation.FieldFrame(c, ui.TextInput(c, &s.ed.locationInput).Placeholder("如：杭州 · 西湖").SingleLine().Width(220))
+				inp := presentation.FieldFrame(c, ui.TextInput(c, &s.ed.locationInput).Placeholder("如：杭州 西湖").SingleLine().Width(220))
 				inp.Bind(&s.ed.panelInputHandle)
 				if s.ed.focusPanelInput {
 					s.ed.panelInputHandle.Focus(c)
@@ -540,6 +540,7 @@ func diaryActionIconBtn(c *ui.Context, key string, mark *ui.SVG, tip string, act
 		ink = p.ink
 		b = b.Background(p.hover)
 	}
+	b = presentation.ApplyPressFeedback(b)
 	b.Children(func() {
 		if mark != nil {
 			motion := presentation.IconMotionPop
@@ -616,16 +617,18 @@ func toolbarBtn(c *ui.Context, label string, active bool, p diaryPalette) ui.Ele
 
 func smallPrimaryBtn(c *ui.Context, label string, p diaryPalette) ui.Element {
 	b := ui.ButtonBase(c).Label(label).
-		Height(28).
-		Padding(0, 12).
-		Radius(6).
+		Height(presentation.HeightCardControl).
+		Padding(0, 10).
+		Radius(presentation.RadiusField).
 		Background(p.accent).
+		Transition(presentation.HoverTransition).
 		Cursor(ui.CursorPointer)
 	if b.Pressed() {
 		b.Background(presentation.ColorBrandPressed)
 	} else if b.Hovered() {
 		b.Background(presentation.ColorBrandHover)
 	}
+	b = presentation.ApplyPressFeedback(b)
 	b.Children(func() {
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.onAccent).SingleLine()
 	})

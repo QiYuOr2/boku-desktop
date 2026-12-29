@@ -19,6 +19,7 @@ const (
 	DashboardBlockGrok          = "grok"
 	DashboardBlockGitHubActions = "github_actions"
 	DashboardBlockSmartEnergy   = "smartenergy"
+	DashboardBlockTokensCI      = "tokensci"
 	DashboardBlockClipboard     = "clipboard"
 	DashboardBlockAnime         = "anime"
 	DashboardBlockBilibili      = "bilibili"
@@ -58,6 +59,7 @@ var defaultDashboardItems = []DashboardItem{
 	{ID: DashboardBlockClipboard, Col: 0, Row: 4, ColSpan: 6, RowSpan: 3},
 	{ID: DashboardBlockAnime, Col: 6, Row: 4, ColSpan: 6, RowSpan: 3},
 	{ID: DashboardBlockBilibili, Col: 0, Row: 7, ColSpan: 6, RowSpan: 3},
+	{ID: DashboardBlockTokensCI, Col: 6, Row: 7, ColSpan: 6, RowSpan: 3},
 	{ID: DashboardBlockPlaytime, Col: 0, Row: 10, ColSpan: 12, RowSpan: 4},
 }
 
@@ -76,6 +78,8 @@ func DashboardBounds(id string) DashboardSizeBounds {
 		return DashboardSizeBounds{MinColSpan: 3, MaxColSpan: DashboardGridCols, MinRowSpan: 2, MaxRowSpan: 6}
 	case DashboardBlockClipboard, DashboardBlockAnime, DashboardBlockBilibili:
 		return DashboardSizeBounds{MinColSpan: 3, MaxColSpan: DashboardGridCols, MinRowSpan: 2, MaxRowSpan: 8}
+	case DashboardBlockTokensCI:
+		return DashboardSizeBounds{MinColSpan: 4, MaxColSpan: DashboardGridCols, MinRowSpan: 2, MaxRowSpan: 6}
 	case DashboardBlockPlaytime:
 		return DashboardSizeBounds{MinColSpan: 5, MaxColSpan: DashboardGridCols, MinRowSpan: 4, MaxRowSpan: 8}
 	default:

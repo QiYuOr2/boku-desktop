@@ -10,6 +10,9 @@ import (
 func (s *State) RefreshPanelAsync(panelID string, force bool) {
 	panels := s.panelService
 	host := s.host
+	if panels.View(panelID).Loading {
+		return
+	}
 	if !force && !panels.NeedsRefresh(panelID) {
 		return
 	}

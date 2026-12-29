@@ -159,7 +159,7 @@ func EpisodeSummary(items []domain.EpisodeRelease) string {
 	for _, item := range items {
 		episode := fmt.Sprintf("第 %g 集", item.EpisodeSort)
 		if name := strings.TrimSpace(item.EpisodeName); name != "" {
-			episode += " · " + name
+			episode += "  " + name
 		}
 		parts = append(parts, episode)
 	}

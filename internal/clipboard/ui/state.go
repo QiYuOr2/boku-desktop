@@ -28,14 +28,25 @@ type clipPreviewImage struct {
 // State 持有剪贴板展示状态（含临时的行内反馈与历史图片的异步解码缓存）。
 // 原生历史窗口由 Shell 持有，并通过 openHistory 回调提供打开动作。
 type State struct {
-	clipboard       *clipboard.Clipboard
-	design          presentation.ClipboardDesign
-	host            presentation.Host
-	openHistory     func()
-	copiedEntry     string
-	copiedAt        time.Time
-	clipboardStatus string
-	selectedID      string
+	clipboard        *clipboard.Clipboard
+	design           presentation.ClipboardDesign
+	host             presentation.Host
+	openHistory      func()
+	copiedEntry      string
+	copiedAt         time.Time
+	sendingEntry     string
+	uploadStage      string
+	uploadDone       int64
+	uploadTotal      int64
+	uploadTargetPct  float64
+	uploadCeilingPct float64
+	uploadDisplayPct float64
+	dlDisplayPct     float64
+	sentEntry        string
+	sentAt           time.Time
+	sendError        string
+	clipboardStatus  string
+	selectedID       string
 
 	masonryWidth     float32
 	images           map[string]*clipPreviewImage

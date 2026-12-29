@@ -25,6 +25,8 @@ type Settings struct {
 	// HistorySize 是历史保留的最近复制条数，也决定历史页面列出多少条。
 	// 不是 HistorySizes 之一的值会被替换为 DefaultHistorySize。
 	HistorySize int
+	// CloudSync 自动将新复制的文本条目推送至 Boku 云同步服务（默认关闭；图片与文件需手动发送）。
+	CloudSync bool
 }
 
 // Normalize 填补存储设置缺失的部分，并把间隔带回边界内。它从不失败：

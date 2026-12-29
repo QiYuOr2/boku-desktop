@@ -938,3 +938,75 @@ func TestClipboardStartRespectsTheSavedSwitch(t *testing.T) {
 		t.Error("a saved switch did not bring the region back")
 	}
 }
+
+// 点击复制云端发来的文本、链接或图片后，后台 watcher 读回系统剪贴板（含换行规范化或图片重编码）
+// 不得在历史里产生重复条目。
+func TestCopyReceivedItemDoesNotDuplicateOnWatchReadback(t *testing.T) {
+	clock := newTestClock()
+	clipboard, _, store, _ := newTestClipboard(t, ClipboardOptions{Clock: clock})
+	ctx := context.Background()
+
+	// 1. 模拟从云端拉取的一条 URL（带旧版未加 sha256: 前缀的哈希）和一张图片。
+	origPNG := []byte{0x89, 'P', 'N', 'G', 1, 2, 3, 4}
+	imgRef := "deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567"
+	remoteURL := domain.ClipboardEntry{
+		ID:          "0196a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a01",
+		Kind:        domain.ClipKindURL,
+		Content:     "https://example.com/path",
+		Display:     "https://example.com/path",
+		ContentHash: "legacy-raw-hash-without-prefix",
+		CopiedAt:    clock.Now(),
+		CreatedAt:   clock.Now(),
+	}
+	remoteImg := domain.ClipboardEntry{
+		ID:          "0196a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a02",
+		Kind:        domain.ClipKindImage,
+		Content:     "[图片]",
+		Display:     "图片 4 B",
+		ContentHash: "img:" + imgRef,
+		ImageRef:    imgRef,
+		ImageBytes:  len(origPNG),
+		CopiedAt:    clock.Now().Add(time.Second),
+		CreatedAt:   clock.Now().Add(time.Second),
+	}
+	clipboard.mergeRemote([]domain.ClipboardEntry{remoteURL, remoteImg}, map[string][]byte{imgRef: origPNG})
+	if len(clipboard.History(0)) != 2 {
+		t.Fatalf("after mergeRemote got %d entries, want 2", len(clipboard.History(0)))
+	}
+
+	// 2. 点击复制 URL，随后 watcher 读回 ClipKindText（系统剪贴板读回的文本类型为 text，且可能带 \r\n）。
+	clock.advance(2 * time.Second)
+	if err := clipboard.Copy(ctx, remoteURL); err != nil {
+		t.Fatalf("Copy url: %v", err)
+	}
+	clock.advance(500 * time.Millisecond)
+	clipboard.record(domain.ClipContent{
+		Kind:       domain.ClipKindText,
+		Text:       "https://example.com/path\r\n",
+		CapturedAt: clock.Now(),
+	})
+	if got := len(clipboard.History(0)); got != 2 {
+		t.Fatalf("after copying received URL and watcher readback got %d entries, want 2", got)
+	}
+
+	// 3. 点击复制图片，随后 watcher 读回 Windows CF_DIB 重编码后的不同 PNG 字节。
+	clock.advance(5 * time.Second)
+	if err := clipboard.Copy(ctx, remoteImg); err != nil {
+		t.Fatalf("Copy image: %v", err)
+	}
+	clock.advance(500 * time.Millisecond)
+	reencodedPNG := []byte{0x89, 'P', 'N', 'G', 9, 9, 9, 9, 9}
+	clipboard.record(domain.ClipContent{
+		Kind:       domain.ClipKindImage,
+		Image:      reencodedPNG,
+		ImageBytes: len(reencodedPNG),
+		ImageRef:   "sha256:different-reencoded-hash",
+		CapturedAt: clock.Now(),
+	})
+	if got := len(clipboard.History(0)); got != 2 {
+		t.Fatalf("after copying received image and watcher readback got %d entries, want 2", got)
+	}
+	if _, err := store.LoadImage(ctx, imgRef); err != nil {
+		t.Fatalf("original cached image lost: %v", err)
+	}
+}

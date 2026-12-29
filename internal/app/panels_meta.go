@@ -66,6 +66,11 @@ func (s *State) layoutBlockCatalog(panels map[string]panelui.ProviderMeta) map[s
 			Mark:     meta.Mark,
 		}
 	}
+	blocks["tokensci"] = preferencesui.LayoutBlockMeta{
+		Title:    "Tokens 用量",
+		Subtitle: "Tokens.ci 月 / 年 / 全部统计",
+		Mark:     presentation.PanelMark{SVG: s.tokensciMark, Tile: presentation.ColorField, Ink: presentation.ColorText},
+	}
 	blocks["anime"] = preferencesui.LayoutBlockMeta{
 		Title:    "动画更新",
 		Subtitle: "Bangumi 今日放送",

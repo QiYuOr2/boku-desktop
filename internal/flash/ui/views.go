@@ -90,9 +90,11 @@ func (s *State) CaptureView(c *ui.Context) {
 // 以便短行不会把它裁掉。
 func smallPrimary(c *ui.Context, label string) ui.Element {
 	b := presentation.PrimaryElevation(ui.ButtonBase(c).Label(label).
-		Padding(float32(5), float32(12)).
+		Height(presentation.HeightCardControl).
+		Padding(0, presentation.CardActionPad).
 		Radius(presentation.RadiusField).
 		Background(presentation.ColorKeyPrimary).
+		Justify(ui.Center).
 		Transition(presentation.HoverTransition).
 		Shrink(0).
 		Cursor(ui.CursorPointer))
@@ -102,6 +104,7 @@ func smallPrimary(c *ui.Context, label string) ui.Element {
 	case b.Hovered() || b.Focused():
 		b = b.Background(presentation.ColorKeyPrimaryHover)
 	}
+	b = presentation.ApplyPressFeedback(b)
 	b.Children(func() {
 		ui.Text(c, label).
 			FontSize(float32(presentation.SizeFine)).
@@ -198,8 +201,8 @@ func (s *State) PageView(c *ui.Context) {
 					for colIdx, colEntries := range buckets {
 						c.Key(fmt.Sprintf("flash-col-%d", colIdx))
 						ui.Column(c).Grow(1).MinWidth(0).Gap(flashBoardGap).Children(func() {
-							for _, entry := range colEntries {
-								s.noteCard(c, entry)
+							for rowIdx, entry := range colEntries {
+								s.noteCard(c, entry, rowIdx*cols+colIdx)
 							}
 						})
 					}
@@ -224,18 +227,24 @@ func (s *State) dockComposer(c *ui.Context) {
 		Gap(float32(10))).
 		Children(func() {
 			if editing {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
-					presentation.InstrumentDot(c, presentation.ColorBrand)
-					ui.Text(c, "正在编辑").
-						FontSize(presentation.SizeFine).
-						FontWeight(600).
-						TextColor(presentation.ColorBrand).
-						SingleLine()
-					ui.Spacer(c)
-					if presentation.TextAction(c, "取消", presentation.ColorTextMuted).Clicked() {
-						s.clearDraft()
-					}
-				})
+				ui.Row(c).
+					Key("flash-editing-badge").
+					FillWidth().
+					AlignItems(ui.Center).
+					Gap(float32(6)).
+					Transition(presentation.RevealTransition()).
+					Children(func() {
+						presentation.InstrumentDot(c, presentation.ColorBrand)
+						ui.Text(c, "正在编辑").
+							FontSize(presentation.SizeFine).
+							FontWeight(600).
+							TextColor(presentation.ColorBrand).
+							SingleLine()
+						ui.Spacer(c)
+						if presentation.TextAction(c, "取消", presentation.ColorTextMuted).Clicked() {
+							s.clearDraft()
+						}
+					})
 			}
 
 			field := ui.TextArea(c, &s.draft).
@@ -459,7 +468,7 @@ func (s *State) searchBox(c *ui.Context) {
 		})
 }
 
-func (s *State) noteCard(c *ui.Context, entry flash.Entry) {
+func (s *State) noteCard(c *ui.Context, entry flash.Entry, idx int) {
 	c.Key("flash-card-" + entry.ID)
 	editing := s.editingID == entry.ID
 	copied := s.copiedID == entry.ID && time.Since(s.copiedAt) < 2*flashCopiedDuration
@@ -470,7 +479,8 @@ func (s *State) noteCard(c *ui.Context, entry flash.Entry) {
 		Clip().
 		Radius(presentation.RadiusPanel).
 		Padding(float32(14), float32(15), float32(12), float32(15)).
-		Gap(float32(12))
+		Gap(float32(12)).
+		Transition(presentation.StaggerListRowTransition(idx))
 
 	hot := card.Hovered() || s.confirmDelete == entry.ID || editing || copied
 	bg := presentation.ColorSurface

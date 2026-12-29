@@ -20,6 +20,35 @@ type RawOptions struct {
 	MaxRedirects int
 	// ExactHeaders 为 true 时不注入默认 User-Agent，供带签名头列表的对象存储直传使用。
 	ExactHeaders bool
+	// OnUploadProgress 在发送请求体字节时回调（done 递增至 total）。
+	OnUploadProgress func(done, total int64)
+	// OnDownloadProgress 在读取响应体字节时回调（响应无 Content-Length 时 total 为 -1）。
+	OnDownloadProgress func(done, total int64)
+}
+
+type progressReader struct {
+	r        io.Reader
+	total    int64
+	done     int64
+	lastEmit int64
+	onChange func(done, total int64)
+}
+
+func (p *progressReader) Read(buf []byte) (int, error) {
+	n, err := p.r.Read(buf)
+	if n > 0 {
+		p.done += int64(n)
+		step := p.done - p.lastEmit
+		if step >= 8<<10 || (p.total > 0 && (p.done >= p.total || step*100 >= p.total)) {
+			p.lastEmit = p.done
+			p.onChange(p.done, p.total)
+		}
+	}
+	if err == io.EOF && p.done != p.lastEmit {
+		p.lastEmit = p.done
+		p.onChange(p.done, p.total)
+	}
+	return n, err
 }
 
 // RawResponse 保留状态码、小写响应头、最终地址与原始响应体，供需要按协议
@@ -49,6 +78,11 @@ func (c *Client) Raw(ctx context.Context, method, endpoint string, headers map[s
 	var payload io.Reader
 	if body != nil {
 		payload = bytes.NewReader(body)
+		if opts.OnUploadProgress != nil {
+			total := int64(len(body))
+			opts.OnUploadProgress(0, total)
+			payload = &progressReader{r: payload, total: total, onChange: opts.OnUploadProgress}
+		}
 	}
 	request, err := http.NewRequestWithContext(ctx, method, endpoint, payload)
 	if err != nil {
@@ -91,7 +125,12 @@ func (c *Client) Raw(ctx context.Context, method, endpoint string, headers map[s
 	if opts.MaxBytes > 0 {
 		limit = opts.MaxBytes
 	}
-	data, err := readLimited(response.Body, limit)
+	var respBody io.Reader = response.Body
+	if opts.OnDownloadProgress != nil {
+		opts.OnDownloadProgress(0, response.ContentLength)
+		respBody = &progressReader{r: response.Body, total: response.ContentLength, onChange: opts.OnDownloadProgress}
+	}
+	data, err := readLimited(respBody, limit)
 	if err != nil {
 		return RawResponse{}, err
 	}

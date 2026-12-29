@@ -18,11 +18,13 @@ import (
 // UI 决定一屏能放下多少完整配对，这里界定会话缓冲的上限。
 const captionBufferLimit = 32
 
-// Caption 是一个已完结的句子。正在识别中的 partial 是 Draft，不是 Caption。
+// Caption 是一个已完结的句子；长停顿后另起一段时 Paragraph 为 true。
+// 正在识别中的 partial 是 Draft，不是 Caption。
 type Caption struct {
-	Source string
-	Target string
-	id     uint64
+	Source    string
+	Target    string
+	Paragraph bool
+	id        uint64
 }
 
 type View struct {
@@ -30,6 +32,7 @@ type View struct {
 	Listening      bool
 	Status         string
 	Draft          string
+	DraftParagraph bool
 	Translation    string
 	Lines          []Caption
 	Slow           bool
@@ -170,6 +173,7 @@ func (s *Service) start() {
 	s.view.Status = "正在载入模型"
 	s.view.Slow = false
 	s.view.Draft = ""
+	s.view.DraftParagraph = false
 	s.view.Translation = ""
 	s.view.Lines = nil
 	s.mu.Unlock()
@@ -278,15 +282,19 @@ func (s *Service) setNotice(text, url string) {
 func (s *Service) applyLine(state lineState) {
 	s.mu.Lock()
 	if state.commit {
-		s.view.Lines = append(s.view.Lines, Caption{Source: state.commitSource, id: state.commitID})
+		s.view.Lines = append(s.view.Lines, Caption{Source: state.commitSource, Paragraph: state.commitParagraph, id: state.commitID})
 		if len(s.view.Lines) > captionBufferLimit {
 			s.view.Lines = append([]Caption(nil), s.view.Lines[len(s.view.Lines)-captionBufferLimit:]...)
 		}
 		s.view.Draft = ""
+		s.view.DraftParagraph = false
 		s.view.Translation = ""
 	}
 	if state.setDraft {
 		s.view.Draft = state.draft
+	}
+	if state.setDraftParagraph {
+		s.view.DraftParagraph = state.draftParagraph
 	}
 	if state.setTranslation {
 		for i := range s.view.Lines {

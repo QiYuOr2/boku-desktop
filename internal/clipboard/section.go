@@ -22,6 +22,7 @@ const (
 	keyMonitoring    = "clipboardMonitoring"
 	keyPollInterval  = "clipboardPollIntervalMs"
 	keyHistorySize   = "clipboardHistorySize"
+	keyCloudSync     = "clipboardCloudSync"
 )
 
 // sectionName 是错误信息中称呼本功能设置的名字。
@@ -85,6 +86,9 @@ func (s *Section) Decode(values map[string]json.RawMessage) error {
 	if err := kit.DecodeSectionKey(values, keyHistorySize, &settings.HistorySize); err != nil {
 		return err
 	}
+	if err := kit.DecodeSectionKey(values, keyCloudSync, &settings.CloudSync); err != nil {
+		return err
+	}
 	s.current = settings.Normalize()
 	return nil
 }
@@ -97,6 +101,7 @@ func (s *Section) Encode() (map[string]any, error) {
 		keyMonitoring:    settings.Monitoring,
 		keyPollInterval:  settings.Interval().Milliseconds(),
 		keyHistorySize:   settings.KeepsHistory(),
+		keyCloudSync:     settings.CloudSync,
 	}, nil
 }
 

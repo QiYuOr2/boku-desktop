@@ -1,6 +1,8 @@
 package presentation
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,10 +25,9 @@ type ButtonSize struct {
 	font   float32
 }
 
-// 页面绘制的两种尺寸：设计自己的，以及 API key 卡片用的那种——那里一个字段和两个
-// 操作共用一条 32 点的行。
+// 页面绘制的两种尺寸：标准控件（30pt）以及紧凑卡片/工具栏动作（26pt）。
 var (
-	ButtonRegular = ButtonSize{height: HeightControl, pad: 16, font: SizeBody}
+	ButtonRegular = ButtonSize{height: HeightControl, pad: 12, font: 13}
 	ButtonDense   = ButtonSize{height: HeightCardControl, pad: CardActionPad, font: SizeFine}
 )
 
@@ -94,6 +95,7 @@ func ButtonSized(c *ui.Context, label string, tone ButtonTone, size ButtonSize) 
 			FontSize(size.font).
 			FontWeight(500).
 			Justify(ui.Start).
+			Transition(HoverTransition).
 			Cursor(ui.CursorPointer)
 		switch {
 		case b.Pressed():
@@ -102,6 +104,7 @@ func ButtonSized(c *ui.Context, label string, tone ButtonTone, size ButtonSize) 
 			b = b.Background(ColorWarningHover)
 		}
 	}
+	b = ApplyPressFeedback(b)
 	b.Children(func() { ui.Text(c, label).FontSize(size.font).FontWeight(500).SingleLine() })
 	return b
 }
@@ -112,7 +115,8 @@ func ButtonSized(c *ui.Context, label string, tone ButtonTone, size ButtonSize) 
 func TextAction(c *ui.Context, label string, Ink ui.Color) ui.Element {
 	b := ui.ButtonBase(c).Label(label).
 		Radius(RadiusField).
-		Padding(float32(4), float32(8)).
+		Padding(float32(3), float32(6)).
+		Transition(HoverTransition).
 		Cursor(ui.CursorPointer)
 	switch {
 	case b.Pressed():
@@ -120,6 +124,7 @@ func TextAction(c *ui.Context, label string, Ink ui.Color) ui.Element {
 	case b.Hovered() || b.Focused():
 		b = b.Background(ColorHover)
 	}
+	b = ApplyPressFeedback(b)
 	b.Children(func() {
 		ui.Text(c, label).FontSize(SizeFine).FontWeight(500).TextColor(Ink).SingleLine()
 	})
@@ -148,6 +153,7 @@ func QuietIconButtonWithMotion(c *ui.Context, mark *ui.SVG, label string, motion
 	case b.Hovered() || b.Focused():
 		b = b.Background(PanelHover)
 	}
+	b = ApplyPressFeedback(b)
 	active := b.Hovered() || b.Focused()
 	b.Children(func() {
 		ink := PanelFaint
@@ -185,6 +191,7 @@ func CardIconButton(c *ui.Context, mark *ui.SVG, label string) ui.Element {
 	case b.Hovered() || b.Focused():
 		b = b.Background(ColorCardLine)
 	}
+	b = ApplyPressFeedback(b)
 	active := b.Hovered() || b.Focused()
 	motion := IconMotionPop
 	switch label {
@@ -223,6 +230,7 @@ func CardIconToggle(c *ui.Context, mark *ui.SVG, label string, on bool) ui.Eleme
 	case b.Hovered() || b.Focused():
 		b = b.Background(ColorCardLine)
 	}
+	b = ApplyPressFeedback(b)
 	active := b.Hovered() || b.Focused()
 	b.Children(func() {
 		ink := ColorEyebrow
@@ -236,8 +244,13 @@ func CardIconToggle(c *ui.Context, mark *ui.SVG, label string, on bool) ui.Eleme
 	return b
 }
 
-// Segmented 是在几个短选项中的硬件键帽选择：内凹银铝轨道 + 抬升纯白/石墨键帽。
+type segmentedThumbMatch struct {
+	id string
+}
+
+// Segmented 是在几个短选项中的硬件键帽选择：内凹银铝轨道 + 物理滑移的纯白/石墨键帽。
 func Segmented(c *ui.Context, selected *int, labels ...string) ui.Element {
+	matchKey := segmentedThumbMatch{id: strings.Join(labels, "\x00")}
 	parts := ui.SegmentedBase(c, selected, len(labels))
 	parts.Track.
 		Padding(float32(2)).
@@ -246,25 +259,42 @@ func Segmented(c *ui.Context, selected *int, labels ...string) ui.Element {
 		Border(1, ColorBorder)
 	parts.Track.Children(func() {
 		for index := range labels {
+			active := index == *selected
 			segment := parts.Segment(index).
-				Padding(float32(4), float32(10)).
+				Padding(float32(3), float32(10)).
 				Radius(float32(3)).
 				FontSize(SizeSmall).
 				FontWeight(500).
 				Transition(HoverTransition)
-			if index == *selected {
-				segment = ControlElevation(segment.
-					Background(ColorSurface).
-					Border(1, ColorBorder).
-					TextColor(ColorText).
-					FontWeight(600))
+			if active {
+				segment = segment.TextColor(ColorText).FontWeight(600)
 			} else {
 				segment.TextColor(ColorTextMuted)
 				if segment.Hovered() {
 					segment.Background(ColorHover).TextColor(ColorText)
 				}
 			}
-			segment.Children(func() { ui.Text(c, labels[index]).SingleLine() })
+			segment = ApplyPressFeedback(segment)
+			segment.Children(func() {
+				if active {
+					// 保留流式不可见占位文本，确保分段宽度精确由文本决定；抬升白键帽覆盖其上并承载居中文字。
+					ui.Text(c, labels[index]).FontSize(SizeSmall).FontWeight(600).Opacity(0).SingleLine()
+					ControlElevation(ui.Box(c).
+						Key("seg-thumb").
+						Absolute().Fill().
+						Radius(float32(3)).
+						Background(ColorSurface).
+						Border(1, ColorBorder).
+						PassThrough().
+						Center().
+						Transition(IndicatorMatchTransition(matchKey))).
+						Children(func() {
+							ui.Text(c, labels[index]).FontSize(SizeSmall).FontWeight(600).TextColor(ColorText).SingleLine()
+						})
+					return
+				}
+				ui.Text(c, labels[index]).SingleLine()
+			})
 		}
 	})
 	return parts.Track

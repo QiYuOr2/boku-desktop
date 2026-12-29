@@ -79,17 +79,23 @@ func AppRailWithBrand(c *ui.Context, active PageTarget, brand *ui.Bitmap, dragga
 		})
 }
 
-// railButton 选中态采用抬升陶瓷白/石墨实体键帽 + 左侧 3px 信号橙竖条，不铺突兀纯黑块。
+type railIndicatorMatch struct{}
+
+// railButton 选中态采用抬升陶瓷白/石墨实体键帽 + 左侧 3px 物理滑移信号橙竖条，不铺突兀纯黑块。
 func railButton(c *ui.Context, item RailItem, selected bool) bool {
 	c.Key("rail-" + string(item.Target))
 	clicked := false
 	ui.Row(c).FillWidth().Height(float32(46)).AlignItems(ui.Center).Children(func() {
-		indicator := ui.Box(c).Size(float32(3), float32(24)).Shrink(0).Radius(0, float32(2), float32(2), 0)
-		if selected {
-			indicator.Background(ColorBrand)
-		} else {
-			indicator.Background(ui.Transparent)
-		}
+		ui.Box(c).Size(float32(3), float32(24)).Shrink(0).Children(func() {
+			if selected {
+				ui.Box(c).
+					Key("rail-indicator").
+					Fill().
+					Radius(0, float32(2), float32(2), 0).
+					Background(ColorBrand).
+					Transition(IndicatorMatchTransition(railIndicatorMatch{}))
+			}
+		})
 		ui.Spacer(c)
 		btn := ui.ButtonBase(c).
 			Label(item.Label).
@@ -120,6 +126,7 @@ func railButton(c *ui.Context, item RailItem, selected bool) bool {
 			ink = ColorText
 			iconInk = ColorText
 		}
+		btn = ApplyCardPressFeedback(btn)
 		btn.Children(func() {
 			ui.Column(c).AlignItems(ui.Center).Gap(float32(3)).Children(func() {
 				if item.Mark != nil {

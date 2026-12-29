@@ -97,6 +97,52 @@ func TestAdapterHandlesSingleBucketWithoutResetTime(t *testing.T) {
 	}
 }
 
+func TestAdapterPreservesZeroRemainingPrimaryBucket(t *testing.T) {
+	fetchedAt := time.Date(2026, 12, 23, 7, 14, 28, 0, time.UTC)
+	payload := []byte(`{
+		"status":"SUCCESS",
+		"num_turns":0,
+		"command":{
+			"name":"usage",
+			"data":{
+				"groups":[
+					{
+						"name":"Gemini Models",
+						"buckets":[
+							{"window":"weekly","remaining_fraction":0.52,"reset_time":"2026-12-28T05:14:02Z"},
+							{"window":"5h","remaining_fraction":0,"reset_time":"2026-12-23T08:51:05Z"}
+						]
+					}
+				]
+			}
+		}
+	}`)
+	snap, err := antigravity.NewAdapter().Normalize(domain.FetchResult{
+		ProviderID: antigravity.ProviderID,
+		FetchedAt:  fetchedAt,
+		Payload:    payload,
+		HTTPStatus: 200,
+	}, antigravity.Panel())
+	if err != nil {
+		t.Fatalf("Normalize = %v", err)
+	}
+	if obs, ok := snap.Observation(antigravity.MetricSessionRemainingPercent); !ok {
+		t.Fatal("missing sessionRemainingPercent")
+	} else if v, _ := obs.Value.Number(); v != 0 {
+		t.Fatalf("sessionRemainingPercent = %d, want 0", v)
+	}
+	if obs, ok := snap.Observation(antigravity.MetricSessionWindowSeconds); !ok {
+		t.Fatal("missing sessionWindowSeconds")
+	} else if v, _ := obs.Value.DurationSeconds(); v != 5*3600 {
+		t.Fatalf("sessionWindowSeconds = %d, want %d", v, 5*3600)
+	}
+	if obs, ok := snap.Observation(antigravity.MetricLongWindowRemainingPercent); !ok {
+		t.Fatal("missing longWindowRemainingPercent")
+	} else if v, _ := obs.Value.Number(); v != 52 {
+		t.Fatalf("longWindowRemainingPercent = %d, want 52", v)
+	}
+}
+
 func TestAdapterRejectsMalformedAndErrorPayloads(t *testing.T) {
 	fixtures := []string{
 		"usage_empty_groups.json",

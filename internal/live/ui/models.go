@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -64,15 +65,15 @@ func (s *State) modelRow(c *ui.Context, view live.View) {
 					presentation.ProgressBar(c, view.DownloadDone*100/view.DownloadTotal, presentation.ColorBrand, "", "模型下载")
 				})
 			}
-			s.disclosureRow(c, "下载清单 · "+strconv.Itoa(len(arts))+" 个文件 · "+live.FormatSize(total), &s.modelDetailsOpen)
+			s.disclosureRow(c, &s.modelDetailsOpen, "下载清单", strconv.Itoa(len(arts))+" 个文件", live.FormatSize(total))
 			if s.modelDetailsOpen {
 				s.downloadList(c, arts)
 			}
 		})
 		presentation.SettingsDivider(c)
-		s.modelFileRow(c, "语音识别", "Parakeet 日语 · 默认（.gguf）", view.Settings.ASRPath, true)
+		s.modelFileRow(c, "语音识别", "Parakeet 日语", "默认（.gguf）", view.Settings.ASRPath, true)
 		presentation.SettingsDivider(c)
-		s.modelFileRow(c, "文字翻译", "Hy-MT2 1.8B · 默认（.gguf）", view.Settings.MTPath, false)
+		s.modelFileRow(c, "文字翻译", "Hy-MT2 1.8B", "默认（.gguf）", view.Settings.MTPath, false)
 		if s.modelNote != "" {
 			presentation.SettingsDivider(c)
 			presentation.SettingsRowCompact(c, func() {
@@ -82,8 +83,8 @@ func (s *State) modelRow(c *ui.Context, view live.View) {
 	})
 }
 
-func (s *State) disclosureRow(c *ui.Context, label string, open *bool) {
-	b := ui.ButtonBase(c).Label(label).Expanded(*open).FillWidth().
+func (s *State) disclosureRow(c *ui.Context, open *bool, parts ...string) {
+	b := ui.ButtonBase(c).Label(strings.Join(parts, " ")).Expanded(*open).FillWidth().
 		Justify(ui.Start).PaddingY(float32(4)).Gap(float32(4)).Cursor(ui.CursorPointer)
 	b.Children(func() {
 		angle := float32(0)
@@ -91,7 +92,11 @@ func (s *State) disclosureRow(c *ui.Context, label string, open *bool) {
 			angle = 90
 		}
 		presentation.DisclosureArrow(c, angle, presentation.ColorTextMuted)
-		ui.Text(c, label).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted).SingleLine()
+		ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+			for _, part := range parts {
+				ui.Text(c, part).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted).SingleLine()
+			}
+		})
 	})
 	if b.Clicked() {
 		*open = !*open
@@ -113,16 +118,21 @@ func (s *State) downloadList(c *ui.Context, arts []live.Artifact) {
 	})
 }
 
-func (s *State) modelFileRow(c *ui.Context, title, defaultName, path string, recognition bool) {
+func (s *State) modelFileRow(c *ui.Context, title, defaultName, defaultTag, path string, recognition bool) {
 	presentation.SettingsRow(c, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(presentation.FieldGap).Children(func() {
 			ui.Column(c).Grow(1).Gap(float32(4)).Children(func() {
 				ui.Text(c, title).FontSize(presentation.SizeBody).FontWeight(500).TextColor(presentation.ColorText).SingleLine()
-				name := defaultName
 				if path != "" {
-					name = filepath.Base(path)
+					ui.Text(c, filepath.Base(path)).Tooltip(path).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted).Wrap()
+				} else {
+					ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+						ui.Text(c, defaultName).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted).SingleLine()
+						if defaultTag != "" {
+							ui.Text(c, defaultTag).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextFaint).SingleLine()
+						}
+					})
 				}
-				ui.Text(c, name).Tooltip(path).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted).Wrap()
 			})
 			if presentation.CardButton(c, "更换文件…", presentation.ButtonSecondary).
 				Label("更换" + title + "模型文件").Disabled(s.choosingModel).Shrink(0).Clicked() {

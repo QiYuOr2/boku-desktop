@@ -20,7 +20,7 @@ func TestGroupAndEpisodeSummary(t *testing.T) {
 	if len(updates) != 3 || len(updates[0].Episodes) != 2 || len(updates[2].Episodes) != 1 {
 		t.Fatalf("grouped updates = %#v", updates)
 	}
-	if got, want := EpisodeSummary(updates[0].Episodes), "第 1 集 · first、第 2 集"; got != want {
+	if got, want := EpisodeSummary(updates[0].Episodes), "第 1 集  first、第 2 集"; got != want {
 		t.Fatalf("summary = %q, want %q", got, want)
 	}
 

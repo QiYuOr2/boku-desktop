@@ -94,7 +94,17 @@ func (s *State) imageTranslationTaskContents(c *ui.Context, task imageTranslatio
 				ui.Text(c, "失败").FontSize(presentation.SizeQuickTiny).TextColor(presentation.ColorDanger).SingleLine()
 			}
 		})
-		ui.Text(c, imageTranslationTaskDetail(task)).FontSize(presentation.SizeQuickTiny).TextColor(presentation.PanelFaint).SingleLine().MinWidth(0)
+		detailParts := imageTranslationTaskDetailParts(task)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Clip().Children(func() {
+			for i, part := range detailParts {
+				txt := ui.Text(c, part).FontSize(presentation.SizeQuickTiny).TextColor(presentation.PanelFaint).SingleLine()
+				if i == 0 && len(detailParts) > 1 {
+					txt.MinWidth(0)
+				} else if i == len(detailParts)-1 {
+					txt.Shrink(0)
+				}
+			}
+		})
 	})
 	if disclosure {
 		ui.Text(c, "›").FontSize(float32(18)).TextColor(presentation.ColorBrand).SingleLine().Shrink(0)
@@ -113,16 +123,19 @@ func imageTranslationTaskThumbnail(c *ui.Context, task imageTranslationTask) {
 	})
 }
 
-func imageTranslationTaskDetail(task imageTranslationTask) string {
+func imageTranslationTaskDetailParts(task imageTranslationTask) []string {
 	switch task.status {
 	case imageTaskReady:
 		if task.result.TranslatedText != "" {
-			return task.result.TranslatedText
+			return []string{task.result.TranslatedText}
 		}
-		return "点击查看翻译结果"
+		return []string{"点击查看翻译结果"}
 	case imageTaskFailed:
-		return task.failure + " · 可重试"
+		return []string{task.failure, "可重试"}
 	default:
-		return "约 " + strconv.Itoa(max(1, int(time.Since(task.startedAt).Round(time.Second).Seconds()))) + " 秒前 · 可关闭浮窗"
+		return []string{
+			"约 " + strconv.Itoa(max(1, int(time.Since(task.startedAt).Round(time.Second).Seconds()))) + " 秒前",
+			"可关闭浮窗",
+		}
 	}
 }

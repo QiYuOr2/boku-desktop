@@ -44,6 +44,7 @@ import (
 	"boku/internal/playtime"
 	"boku/internal/preferences"
 	"boku/internal/settings"
+	"boku/internal/tokensci"
 	"boku/internal/translate"
 	deepseektranslator "boku/internal/translate/deepseek"
 	freetranslator "boku/internal/translate/free"
@@ -86,7 +87,7 @@ func main() {
 	quickWindowLayout := preferences.NewQuickWindowLayout()
 	dashboardLayout := preferences.NewDashboardLayout()
 	qrHistory := translate.NewQRHistoryStore(filepath.Join(userData, translate.QRHistoryFileName), domain.SystemClock{})
-	panels, animeUpdates, bilibiliUpdates, secrets, clipboard, translate, own, appearance, prefs, playtimeRecorder, playtimeSync, flashes, diaryService, liveSession, err := services(userData, version, quickWindowLayout, dashboardLayout)
+	panels, animeUpdates, bilibiliUpdates, tokensciService, secrets, clipboard, translate, own, appearance, prefs, playtimeRecorder, playtimeSync, flashes, diaryService, liveSession, err := services(userData, version, quickWindowLayout, dashboardLayout)
 	if err != nil {
 		log.Fatalf("boku: %v", err)
 	}
@@ -134,6 +135,12 @@ func main() {
 					slog.Warn("playtime remote sync failed", "event", "playtime_sync_failed", "error", playtimeErr)
 				}
 			}
+			clipCtx, clipCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if _, clipErr := clipboard.SyncRemote(clipCtx); clipErr != nil {
+				ok = false
+				slog.Warn("clipboard remote sync failed", "event", "clipboard_sync_failed", "error", clipErr)
+			}
+			clipCancel()
 			mygo.RunOnMain(func() {
 				if state != nil {
 					state.SetRemoteSyncState(false, ok)
@@ -175,6 +182,7 @@ func main() {
 		Panels:           panels,
 		Anime:            animeUpdates,
 		Bilibili:         bilibiliUpdates,
+		TokensCI:         tokensciService,
 		Secrets:          secrets,
 		Clipboard:        clipboard,
 		Playtime:         playtimeRecorder,
@@ -277,6 +285,7 @@ func main() {
 		// 快捷键需要运行中的应用；只有用户开启时才启动监控。
 		state.RegisterShortcuts()
 		clipboard.Start(nil)
+		clipboard.StartCloudStream(nil)
 		playtimeRecorder.SetChanged(func() {
 			mygo.RunOnMain(func() {
 				if state != nil {
@@ -323,7 +332,7 @@ func main() {
 // services 在窗口出现之前装配好一切：凭据存储、设置、系统剪贴板、HTTP 客户端、Provider 注册表、面板与翻译工具。
 //
 // 独立成函数是为了让测试检查接线——Provider 与 Adapter 不匹配，或面板破坏了 Provider 的契约，都属于启动错误，值得在没有图形会话时捕获。
-func services(userData, version string, extraSections ...settings.Section) (*panel.Panels, *anime.Service, *bilibili.Service, *credential.Secrets, *clipboard.Clipboard, *translate.Translate, *ownServices, *preferences.Appearance, *settings.Store, *playtime.Recorder, *playtime.CloudSync, *flash.Service, *diary.Service, *live.Service, error) {
+func services(userData, version string, extraSections ...settings.Section) (*panel.Panels, *anime.Service, *bilibili.Service, *tokensci.Service, *credential.Secrets, *clipboard.Clipboard, *translate.Translate, *ownServices, *preferences.Appearance, *settings.Store, *playtime.Recorder, *playtime.CloudSync, *flash.Service, *diary.Service, *live.Service, error) {
 	var quickWindowLayout *preferences.QuickWindowLayout
 	var dashboardLayout *preferences.DashboardLayout
 	for _, section := range extraSections {
@@ -349,11 +358,11 @@ func services(userData, version string, extraSections ...settings.Section) (*pan
 	// 值为明文，这是刻意的选择而非未完成品：用户没有口令可输入，就没有地方保存一把「读目录的人」读不到的密钥，而用放在旁边的密钥加密的文件只是看起来像保护。安全设计 §5 说明了真正保护它们的是什么——0600 权限、Windows 上的 ACL、值绝不进日志或错误、以及一个直接说明该文件是什么的窗口。
 	secretStore, err := credential.Open(filepath.Join(userData, credential.FileName))
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("open the credential store: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("open the credential store: %w", err)
 	}
 	secrets, err := credential.NewSecrets(secretStore)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare the credential store: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare the credential store: %w", err)
 	}
 
 	// 应用自己的设置与剪贴板历史，就在凭据旁边：两个文件，各归读取它的功能所有。历史为何是文件而非存储设计 §3 所说的表，见 internal/clipboard/store.go。
@@ -364,6 +373,7 @@ func services(userData, version string, extraSections ...settings.Section) (*pan
 	panelSettings := panel.NewSection()
 	animeSettings := anime.NewSection()
 	bilibiliSettings := bilibili.NewSection()
+	tokensciSettings := tokensci.NewSection()
 	playtimeSettings := playtime.NewSection()
 	// 外观是 presentation 而非某个功能的选择，但以同样方式存储：同一文件里独立的 section，经同一 store 写入。
 	appearance := preferences.NewAppearanceSection()
@@ -379,6 +389,7 @@ func services(userData, version string, extraSections ...settings.Section) (*pan
 		panelSettings,
 		animeSettings,
 		bilibiliSettings,
+		tokensciSettings,
 		playtimeSettings,
 		appearance,
 		quickWindowLayout,
@@ -386,23 +397,23 @@ func services(userData, version string, extraSections ...settings.Section) (*pan
 		liveSettings,
 	)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("open the settings store: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("open the settings store: %w", err)
 	}
 	// 文件在这里读一次：一帧不得读文件，已在内存中持有设置的服务也不得再读。
 	if err := prefs.Load(context.Background()); err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("read the settings: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("read the settings: %w", err)
 	}
 	flashes, err := flash.Open(filepath.Join(userData, flash.FileName), flashSettings, prefs, domain.SystemClock{})
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("open flashes: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("open flashes: %w", err)
 	}
 	liveSession, err := live.Open(filepath.Join(userData, live.ModelsDirName), filepath.Join(userData, live.GlossaryFileName), liveSettings, prefs, domain.SystemClock{})
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("open live translation: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("open live translation: %w", err)
 	}
 	history, err := clipboard.NewHistory(filepath.Join(userData, "clipboard_history.json"))
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("open the clipboard history: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("open the clipboard history: %w", err)
 	}
 
 	// 公开的 Bangumi 请求需要可识别的 User-Agent。在公共客户端里带上项目地址，也让其它请求可追溯，同时不泄露任何用户专属的值。
@@ -418,17 +429,25 @@ func services(userData, version string, extraSections ...settings.Section) (*pan
 	}
 	animeService, err := anime.NewWithCache(client, animeSettings, prefs, anime.NewCache(filepath.Join(userData, "anime_today.json")), secretStore)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare anime updates: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare anime updates: %w", err)
 	}
 
 	bilibiliService, err := bilibili.NewWithCache(client, bilibiliSettings, prefs, bilibili.NewCache(filepath.Join(userData, "bilibili_followed.json")))
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare Bilibili UP monitoring: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare Bilibili UP monitoring: %w", err)
 	}
+
+	tokensciService := tokensci.NewService(tokensci.Options{
+		Client:    tokensci.NewClient(client, ""),
+		Section:   tokensciSettings,
+		Settings:  prefs,
+		Secrets:   secretStore,
+		CachePath: filepath.Join(userData, "tokensci_cache.json"),
+	})
 
 	panels, err := buildPanels(userData, client, secretStore, secrets, panelSettings, prefs, syncEndpoint)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, err
 	}
 
 	// 剪贴板在平台拥有的线程上读写，所以每次调用都经 MyGo 的调度器。
@@ -454,17 +473,18 @@ func services(userData, version string, extraSections ...settings.Section) (*pan
 		Clock:    domain.SystemClock{},
 	})
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare the clipboard: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("prepare the clipboard: %w", err)
 	}
+	clip.AttachCloudSync(clipboard.NewCloudSync(syncEndpoint, secretStore, client, client))
 
 	translation, own, err := buildTranslate(userData, client, secretStore, translateSettings, prefs, device, clip)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, err
 	}
 	// 游戏时长是本地且在运行时可选：读不了的文件由 Open 内部记日志，无法列出进程的桌面干脆不启动记录器。
 	playtimeRecorder := playtime.Open(userData, playtimeSettings)
 	playtimeSync := playtime.NewCloudSync(filepath.Join(userData, playtime.SyncStateFileName), syncEndpoint, secretStore, client)
-	return panels, animeService, bilibiliService, secrets, clip, translation, own, appearance, prefs, playtimeRecorder, playtimeSync, flashes, diaryService, liveSession, nil
+	return panels, animeService, bilibiliService, tokensciService, secrets, clip, translation, own, appearance, prefs, playtimeRecorder, playtimeSync, flashes, diaryService, liveSession, nil
 }
 
 // applicationVersion 是作为 User-Agent 发送的版本：直接 `go run` 没有版本，空的 "Boku/" 什么也没说。它也是更新功能比对所用的版本，因此无版本的构建在那里同样报 "dev"，并以此为比较依据。

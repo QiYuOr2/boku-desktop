@@ -34,20 +34,25 @@ func (s *State) detailView(c *ui.Context, p diaryPalette, dark, compactTop bool)
 				if diaryActionIconBtn(c, "detail-back", icons.back, "返回", false, false, p).Clicked() {
 					s.BackToTimeline()
 				}
-				dateLine := fmt.Sprintf("%d年%s · %s", entry.DiaryDateKey.Year, entry.DiaryDateKey.DisplayMonthDay(), entry.CreatedAt.Local().Format("15:04"))
-				ui.Text(c, dateLine).FontSize(12.5).TextColor(p.secondary).SingleLine().Grow(1)
+				ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(10).Children(func() {
+					ui.Text(c, fmt.Sprintf("%d年%s", entry.DiaryDateKey.Year, entry.DiaryDateKey.DisplayMonthDay())).FontSize(12.5).TextColor(p.secondary).SingleLine()
+					ui.Text(c, entry.CreatedAt.Local().Format("15:04")).FontSize(12.5).Font(presentation.MonoFontFamily).TextColor(p.secondary).SingleLine()
+				})
 				if diaryActionIconBtn(c, "detail-edit", icons.edit, "编辑", false, false, p).Clicked() {
 					s.EditEntry(*entry)
 				}
 				if s.confirmDeleteID == entry.ID {
 					confirmBtn := ui.ButtonBase(c).
+						Key("detail-confirm-delete").
 						Label("确认删除").
-						Height(28).
+						Height(presentation.HeightCardControl).
 						Padding(0, 9).
-						Radius(7).
+						Radius(6).
 						Background(presentation.ColorDanger.Alpha(0.12)).
 						Border(1, presentation.ColorDanger.Alpha(0.35)).
+						Transition(presentation.RevealTransition()).
 						Cursor(ui.CursorPointer)
+					confirmBtn = presentation.ApplyPressFeedback(confirmBtn)
 					confirmBtn.Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 							if icons.trash != nil {
@@ -269,15 +274,18 @@ func unreferencedAttachments(body string, attachments []diary.Attachment) []diar
 func (s *State) lightboxView(c *ui.Context, p diaryPalette) {
 	bmp := s.attachmentBitmap(s.lightboxFilename)
 	att := s.lightboxAttachment()
-	infoLine := formatAttachmentInfoLine(att)
+	infoParts := formatAttachmentInfoParts(att)
 	hasLocation := att != nil && att.Metadata != nil && att.Metadata.HasLocation()
 
-	ui.Column(c).Absolute().Fill().
+	ui.Column(c).
+		Key("diary-lightbox").
+		Absolute().Fill().
 		Background(ui.RGBA(0, 0, 0, 0.78)).
 		Padding(28).
 		AlignItems(ui.Center).
 		Justify(ui.Center).
 		Gap(14).
+		Transition(presentation.OverlayTransition()).
 		Children(func() {
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 				if hasLocation {
@@ -296,21 +304,25 @@ func (s *State) lightboxView(c *ui.Context, p diaryPalette) {
 					ui.Text(c, "图片尚未下载或无法解码").FontSize(14).TextColor(ui.Hex("#FFFFFF"))
 				}
 			})
-			if infoLine != "" {
+			if len(infoParts) > 0 {
 				ui.Box(c).
 					Padding(8, 14).
 					Radius(8).
 					Background(ui.RGBA(0, 0, 0, 0.55)).
 					Children(func() {
-						ui.Text(c, infoLine).FontSize(12).TextColor(ui.Hex("#E5E5E5")).Wrap()
+						ui.Row(c).Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
+							for _, part := range infoParts {
+								ui.Text(c, part).FontSize(12).TextColor(ui.Hex("#E5E5E5")).SingleLine()
+							}
+						})
 					})
 			}
 		})
 }
 
-func formatAttachmentInfoLine(att *diary.Attachment) string {
+func formatAttachmentInfoParts(att *diary.Attachment) []string {
 	if att == nil {
-		return ""
+		return nil
 	}
 	var parts []string
 	if m := att.Metadata; m != nil {
@@ -371,7 +383,7 @@ func formatAttachmentInfoLine(att *diary.Attachment) string {
 	if att.Size != nil && *att.Size > 0 {
 		parts = append(parts, formatByteSize(*att.Size))
 	}
-	return strings.Join(parts, " · ")
+	return parts
 }
 
 func formatByteSize(size int64) string {
@@ -391,15 +403,17 @@ func formatByteSize(size int64) string {
 
 func smallQuietBtn(c *ui.Context, label string, p diaryPalette) ui.Element {
 	b := ui.ButtonBase(c).Label(label).
-		Height(28).
+		Height(presentation.HeightCardControl).
 		Padding(0, 10).
-		Radius(6).
+		Radius(presentation.RadiusField).
 		Background(p.raised).
 		Border(1, p.rule).
+		Transition(presentation.HoverTransition).
 		Cursor(ui.CursorPointer)
 	if b.Hovered() {
 		b.Background(p.hover)
 	}
+	b = presentation.ApplyPressFeedback(b)
 	b.Children(func() {
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.ink).SingleLine()
 	})
@@ -411,7 +425,7 @@ func diaryHeaderIconBtn(c *ui.Context, key string, mark *ui.SVG, label string, s
 	btn := ui.ButtonBase(c).
 		Label(label).
 		Tooltip(label).
-		Size(float32(32), float32(32)).
+		Size(float32(28), float32(28)).
 		Radius(presentation.RadiusField).
 		Focusable().
 		Center().
@@ -430,10 +444,11 @@ func diaryHeaderIconBtn(c *ui.Context, key string, mark *ui.SVG, label string, s
 			ink = p.ink
 		}
 	}
+	btn = presentation.ApplyPressFeedback(btn)
 	var iconEl ui.Element
 	btn.Children(func() {
-		ui.Box(c).Size(presentation.IconBoxSize, presentation.IconBoxSize).Center().Children(func() {
-			iconEl = ui.Icon(c, mark).Size(presentation.IconGlyphSize, presentation.IconGlyphSize).TextColor(ink)
+		ui.Box(c).Size(float32(20), float32(20)).Center().Children(func() {
+			iconEl = ui.Icon(c, mark).Size(float32(16), float32(16)).TextColor(ink)
 		})
 	})
 	if iconEl.Valid() {
@@ -456,8 +471,7 @@ func diaryHeaderIconBtn(c *ui.Context, key string, mark *ui.SVG, label string, s
 func primaryFullBtn(c *ui.Context, label string, p diaryPalette) ui.Element {
 	b := ui.ButtonBase(c).Label(label).
 		FillWidth().
-		Height(36).
-		Radius(8).
+		Height(32).
 		Background(p.raised).
 		Border(1, p.rule).
 		Radius(presentation.RadiusField).
@@ -470,6 +484,7 @@ func primaryFullBtn(c *ui.Context, label string, p diaryPalette) ui.Element {
 	} else if b.Hovered() {
 		b.Background(presentation.ColorHover).Border(1, presentation.ColorBrand)
 	}
+	b = presentation.ApplyCardPressFeedback(b)
 	b.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
 			presentation.InstrumentDot(c, presentation.ColorBrand)
@@ -523,7 +538,7 @@ func formatWeather(w diary.WeatherSnapshot) string {
 		unit = "°C"
 	}
 	if w.Place != "" {
-		return fmt.Sprintf("%s %d%s · %s", w.Description, temp, unit, w.Place)
+		return fmt.Sprintf("%s %d%s  %s", w.Description, temp, unit, w.Place)
 	}
 	return fmt.Sprintf("%s %d%s", w.Description, temp, unit)
 }

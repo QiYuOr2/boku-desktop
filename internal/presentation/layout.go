@@ -51,6 +51,7 @@ func WordButton(c *ui.Context, label string) ui.Element {
 	b := ui.ButtonBase(c).Label(label).
 		Radius(float32(4)).
 		Padding(0, float32(4)).
+		Transition(HoverTransition).
 		Cursor(ui.CursorPointer)
 	switch {
 	case b.Pressed():
@@ -58,6 +59,7 @@ func WordButton(c *ui.Context, label string) ui.Element {
 	case b.Hovered() || b.Focused():
 		b = b.Background(PanelField)
 	}
+	b = ApplyPressFeedback(b)
 	b.Children(func() {
 		text := ui.Text(c, label).FontSize(SizeQuickFine).SingleLine()
 		if b.Hovered() || b.Focused() {

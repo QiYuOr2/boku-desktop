@@ -136,11 +136,23 @@ func Used(view panel.View) (int64, bool) {
 	}
 	return 100 - q.remaining, true
 }
+
+func usedPercentLabel(used int64, known bool) string {
+	if !known {
+		return "已用 —"
+	}
+	return "已用 " + strconv.FormatInt(used, 10) + "%"
+}
+
 func Account(view panel.View) string {
 	return planLabel(read(view).plan)
 }
 
 func quotaTitle(q quota, observedAt time.Time) string {
+	return strings.Join(quotaTitleParts(q, observedAt), "  ")
+}
+
+func quotaTitleParts(q quota, observedAt time.Time) []string {
 	parts := make([]string, 0, 4)
 	switch {
 	case q.hasMoney:
@@ -170,7 +182,7 @@ func quotaTitle(q quota, observedAt time.Time) string {
 			parts = append(parts, "下次重置 "+resetClock(observedAt, q.resetsIn))
 		}
 	}
-	return strings.Join(parts, " · ")
+	return parts
 }
 
 func formatGBRatio(usedBytes, includedBytes int64) string {

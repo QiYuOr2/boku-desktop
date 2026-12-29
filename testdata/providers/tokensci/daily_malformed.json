@@ -1,0 +1,9 @@
+{
+  "username": "octocat",
+  "daily": [
+    {
+      "date": "not-a-date",
+      "tokens": -100
+    }
+  ]
+}

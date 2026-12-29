@@ -155,3 +155,46 @@ func TestProviderAppliesExponentialFailureBackoffAndAuthGuard(t *testing.T) {
 		t.Fatalf("verify 15m backoff failed: calls = %d", calls)
 	}
 }
+
+func TestProviderResetFailureBackoffPreservesSuccessCooldown(t *testing.T) {
+	now := time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)
+	calls := 0
+	fail := true
+	okPayload := readTestFixture(t, "usage_ok.json")
+
+	p := NewWithOptions(Options{
+		Now:         func() time.Time { return now },
+		Cooldown:    5 * time.Minute,
+		AuthBackoff: 5 * time.Minute,
+		Runner: func(context.Context, string) (cliOutput, error) {
+			calls++
+			if fail {
+				return cliOutput{Stderr: "Authentication required", ExitCode: 1}, nil
+			}
+			return cliOutput{Stdout: okPayload, ExitCode: 0}, nil
+		},
+	})
+
+	if _, err := p.Fetch(context.Background(), testCreds()); !errors.Is(err, domain.ErrCredentialMissing) {
+		t.Fatalf("initial err = %v, want ErrCredentialMissing", err)
+	}
+	fail = false
+	// 退避期内手动重置失败退避后应立即重试成功。
+	p.ResetFailureBackoff()
+	if _, err := p.Fetch(context.Background(), testCreds()); err != nil {
+		t.Fatalf("after ResetFailureBackoff Fetch = %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2", calls)
+	}
+
+	// 成功冷却期内的 ResetFailureBackoff 不得清空成功缓存。
+	now = now.Add(1 * time.Minute)
+	p.ResetFailureBackoff()
+	if _, err := p.Fetch(context.Background(), testCreds()); err != nil {
+		t.Fatalf("cached Fetch = %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("ResetFailureBackoff should preserve success cooldown: calls = %d", calls)
+	}
+}

@@ -241,7 +241,7 @@ func (p *Panel) dashboardDay(c *ui.Context, sessions []playtime.Session, now tim
 	if p.SelectedDay().IsZero() && len(games) == 0 {
 		latest, ok := playtime.LatestPlayedDay(sessions, now)
 		if !ok {
-			dashFigure(c, "今天", 0, "", m.narrow)
+			dashFigure(c, "今天", 0, m.narrow)
 			quiet(c, "今天还没有记录。")
 			return
 		}
@@ -254,11 +254,11 @@ func (p *Panel) dashboardDay(c *ui.Context, sessions []playtime.Session, now tim
 		total += game.Seconds
 		runCount += len(game.Runs)
 	}
-	meta := ""
+	var meta []string
 	if len(games) > 0 {
-		meta = fmt.Sprintf("%d 款游戏 · %d 段游玩", len(games), runCount)
+		meta = []string{fmt.Sprintf("%d 款游戏", len(games)), fmt.Sprintf("%d 段游玩", runCount)}
 	}
-	dashFigure(c, playtime.DayHeading(day, now), total, meta, m.narrow)
+	dashFigure(c, playtime.DayHeading(day, now), total, m.narrow, meta...)
 	if len(games) == 0 {
 		quiet(c, "这一天没有记录。")
 		return
@@ -287,11 +287,13 @@ func (p *Panel) dashboardDay(c *ui.Context, sessions []playtime.Session, now tim
 						ui.Box(c).Size(dayChip, dayChip).Radius(float32(3)).Shrink(0).Background(ink)
 						ui.Text(c, name).FontSize(float32(13)).FontWeight(600).TextColor(presentation.PanelInk).SingleLine().Grow(1).MinWidth(0)
 						durationText := playtime.FormatSeconds(game.Seconds)
-						if len(games) > 1 && total > 0 {
-							pct := (game.Seconds*100 + total/2) / total
-							durationText = fmt.Sprintf("%s · %d%%", durationText, pct)
-						}
-						ui.Text(c, durationText).FontSize(float32(12)).FontWeight(500).TextColor(presentation.PanelFaint).SingleLine().Shrink(0)
+						ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+							ui.Text(c, durationText).FontSize(float32(12)).FontWeight(500).TextColor(presentation.PanelFaint).SingleLine()
+							if len(games) > 1 && total > 0 {
+								pct := (game.Seconds*100 + total/2) / total
+								ui.Text(c, fmt.Sprintf("%d%%", pct)).FontSize(float32(12)).FontWeight(500).TextColor(presentation.PanelFaint).SingleLine()
+							}
+						})
 					})
 					ui.Row(c).FillWidth().Padding(0, 0, 0, dayChip+6).Gap(float32(6)).Children(func() {
 						for _, run := range runs {
@@ -330,15 +332,15 @@ func (p *Panel) dashboardWeek(c *ui.Context, sessions []playtime.Session, now ti
 	ui.Row(c).FillWidth().Grow(1).Gap(m.colGap).AlignItems(ui.Stretch).Children(func() {
 		// 左栏：周总计与 7 天柱状图（严格按 bodyH 自适应，绝不触发上下滚动）。
 		ui.Column(c).Grow(leftGrow).MinWidth(0).Gap(float32(8)).Children(func() {
-			meta := ""
+			var meta []string
 			if activeDays > 0 {
 				if m.narrow {
-					meta = fmt.Sprintf("活跃 %d 天", activeDays)
+					meta = []string{fmt.Sprintf("活跃 %d 天", activeDays)}
 				} else {
-					meta = fmt.Sprintf("活跃 %d 天 · 日均 %s", activeDays, playtime.FormatSeconds(total/int64(activeDays)))
+					meta = []string{fmt.Sprintf("活跃 %d 天", activeDays), fmt.Sprintf("日均 %s", playtime.FormatSeconds(total/int64(activeDays)))}
 				}
 			}
-			dashFigure(c, "本周合计", total, meta, m.narrow)
+			dashFigure(c, "本周合计", total, m.narrow, meta...)
 			ui.Spacer(c)
 
 			today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
@@ -458,15 +460,15 @@ func (p *Panel) dashboardMonth(c *ui.Context, sessions []playtime.Session, now t
 
 		// 右栏：本月合计、活跃天数与游戏时长排行。
 		ui.Column(c).Grow(1).MinWidth(0).Gap(float32(8)).Children(func() {
-			meta := ""
+			var meta []string
 			if activeDays > 0 {
 				if m.narrow {
-					meta = fmt.Sprintf("活跃 %d 天", activeDays)
+					meta = []string{fmt.Sprintf("活跃 %d 天", activeDays)}
 				} else {
-					meta = fmt.Sprintf("活跃 %d 天 · 日均 %s", activeDays, playtime.FormatSeconds(total/int64(activeDays)))
+					meta = []string{fmt.Sprintf("活跃 %d 天", activeDays), fmt.Sprintf("日均 %s", playtime.FormatSeconds(total/int64(activeDays)))}
 				}
 			}
-			dashFigure(c, "本月合计", total, meta, m.narrow)
+			dashFigure(c, "本月合计", total, m.narrow, meta...)
 			p.dashboardGameRankList(c, games, m, "本月没有游戏时长统计")
 		})
 	})
@@ -521,7 +523,7 @@ func (p *Panel) dashboardGameRankList(c *ui.Context, games []playtime.GameDay, m
 	})
 }
 
-func dashFigure(c *ui.Context, label string, seconds int64, meta string, narrow bool) {
+func dashFigure(c *ui.Context, label string, seconds int64, narrow bool, meta ...string) {
 	numSize := float32(22)
 	if narrow {
 		numSize = 20
@@ -536,8 +538,15 @@ func dashFigure(c *ui.Context, label string, seconds int64, meta string, narrow 
 			}
 		})
 		ui.Spacer(c)
-		if meta != "" {
-			ui.Text(c, meta).FontSize(presentation.SizeQuickTiny).TextColor(presentation.PanelFaint).SingleLine().Shrink(0)
+		if len(meta) > 0 {
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(10)).Children(func() {
+				for _, part := range meta {
+					if part == "" {
+						continue
+					}
+					ui.Text(c, part).FontSize(presentation.SizeQuickTiny).TextColor(presentation.PanelFaint).SingleLine()
+				}
+			})
 		}
 	})
 }

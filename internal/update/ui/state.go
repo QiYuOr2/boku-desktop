@@ -19,13 +19,12 @@ type Notifier interface {
 }
 
 type State struct {
-	updates           Service
-	notifier          Notifier
-	host              presentation.Host
-	openSettings      func()
-	version           string
-	updateNotified    string
-	updateCheckDialog bool
+	updates        Service
+	notifier       Notifier
+	host           presentation.Host
+	openSettings   func()
+	version        string
+	updateNotified string
 }
 
 func New(service Service, notifier Notifier, host presentation.Host, open func(), version string) *State {

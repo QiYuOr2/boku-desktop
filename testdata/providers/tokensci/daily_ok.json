@@ -1,0 +1,59 @@
+{
+  "username": "octocat",
+  "period": "all",
+  "dateRange": {
+    "start": "2025-11-10",
+    "end": "2026-12-28"
+  },
+  "updatedAt": "2026-12-28T12:00:00Z",
+  "daily": [
+    {
+      "date": "2025-11-10",
+      "tokens": 120000000,
+      "cost": 45.5,
+      "tokenBreakdown": {
+        "input": 20000000,
+        "output": 5000000,
+        "cacheRead": 90000000,
+        "cacheWrite": 4000000,
+        "reasoning": 1000000
+      }
+    },
+    {
+      "date": "2026-06-15",
+      "tokens": 850000000,
+      "cost": 310.25,
+      "tokenBreakdown": {
+        "input": 100000000,
+        "output": 20000000,
+        "cacheRead": 700000000,
+        "cacheWrite": 25000000,
+        "reasoning": 5000000
+      }
+    },
+    {
+      "date": "2026-12-10",
+      "tokens": 500000000,
+      "cost": 180.0,
+      "tokenBreakdown": {
+        "input": 50000000,
+        "output": 10000000,
+        "cacheRead": 420000000,
+        "cacheWrite": 15000000,
+        "reasoning": 5000000
+      }
+    },
+    {
+      "date": "2026-12-28",
+      "tokens": 900000000,
+      "cost": 412.34,
+      "tokenBreakdown": {
+        "input": 90000000,
+        "output": 18000000,
+        "cacheRead": 760000000,
+        "cacheWrite": 24000000,
+        "reasoning": 8000000
+      }
+    }
+  ]
+}
