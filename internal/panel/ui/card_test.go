@@ -96,17 +96,59 @@ func TestQuotaTitleShowsComputeAndStorageForGitHubActions(t *testing.T) {
 		t.Fatalf("len(windows) = %d, want 2", len(windows))
 	}
 	computeTitle := quotaTitle(windows[0], observed)
-	if !strings.Contains(computeTitle, "Compute · $10.07 / $12.00") {
+	if !strings.Contains(computeTitle, "Compute  $10.07 / $12.00") {
 		t.Errorf("computeTitle = %q, want USD compute summary", computeTitle)
 	}
 	if !strings.Contains(computeTitle, "下次重置") {
 		t.Errorf("computeTitle = %q, want reset label", computeTitle)
 	}
 	storageTitle := quotaTitle(windows[1], observed)
-	if storageTitle != "存储 · 0.1 / 0.5 GB" {
-		t.Errorf("storageTitle = %q, want %q", storageTitle, "存储 · 0.1 / 0.5 GB")
+	if storageTitle != "存储  0.1 / 0.5 GB" {
+		t.Errorf("storageTitle = %q, want %q", storageTitle, "存储  0.1 / 0.5 GB")
 	}
 	if got := Account(view); got != "Free" {
 		t.Errorf("Account = %q, want Free", got)
+	}
+}
+
+func TestQuotaUsedPercentLabelAndZeroRemaining(t *testing.T) {
+	metrics := []domain.Metric{
+		{Key: "sessionRemainingPercent", Label: "剩余额度", Unit: domain.UnitPercent, ValueType: domain.ValueTypeNumber},
+	}
+
+	makeView := func(obs ...domain.Observation) panel.View {
+		return panel.View{
+			Metrics:  metrics,
+			Snapshot: domain.Snapshot{Observations: obs},
+		}
+	}
+
+	// happy path: remaining 82% -> 已用 18%
+	if used, ok := Used(makeView(domain.Observation{
+		MetricKey: "sessionRemainingPercent",
+		Value:     domain.NumberValue(82),
+	})); !ok || used != 18 || usedPercentLabel(used, ok) != "已用 18%" {
+		t.Fatalf("remaining 82 => (%d, %v, %q), want (18, true, 已用 18%%)", used, ok, usedPercentLabel(used, ok))
+	}
+
+	// edge case: remaining 0% (5h window exhausted before reset) -> 已用 100%
+	if used, ok := Used(makeView(domain.Observation{
+		MetricKey: "sessionRemainingPercent",
+		Value:     domain.NumberValue(0),
+	})); !ok || used != 100 || usedPercentLabel(used, ok) != "已用 100%" {
+		t.Fatalf("remaining 0 => (%d, %v, %q), want (100, true, 已用 100%%)", used, ok, usedPercentLabel(used, ok))
+	}
+
+	// edge case: remaining 100% (just reset) -> 已用 0%
+	if used, ok := Used(makeView(domain.Observation{
+		MetricKey: "sessionRemainingPercent",
+		Value:     domain.NumberValue(100),
+	})); !ok || used != 0 || usedPercentLabel(used, ok) != "已用 0%" {
+		t.Fatalf("remaining 100 => (%d, %v, %q), want (0, true, 已用 0%%)", used, ok, usedPercentLabel(used, ok))
+	}
+
+	// invalid / missing observation -> 已用 —
+	if used, ok := Used(makeView()); ok || usedPercentLabel(used, ok) != "已用 —" {
+		t.Fatalf("missing => (%d, %v, %q), want (0, false, 已用 —)", used, ok, usedPercentLabel(used, ok))
 	}
 }

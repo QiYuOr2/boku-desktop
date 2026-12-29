@@ -7,6 +7,7 @@ package clipboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -42,6 +43,11 @@ type Clipboard struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 
+	// cloudSync 负责跨端剪贴板 / 闪传上传、拉取与 SSE 实时监听。
+	cloudSync    *CloudSync
+	streamCancel context.CancelFunc
+	streamDone   chan struct{}
+
 	// dirty 表示历史自上次写入后已改变，writing 表示后台写入正在进行。
 	// 二者共同保证同一时刻至多一次写入。
 	dirty   bool
@@ -65,6 +71,11 @@ type Clipboard struct {
 	// readAt 是上一次读取剪贴板的时间。刚打开的窗口可据此判断刚刚读过，
 	// 从而请求一帧而不是再读一次。
 	readAt time.Time
+
+	// 云端图片拉取进度，由 SyncRemote 更新，供界面渲染下载进度条。
+	dlActive bool
+	dlDone   int64
+	dlTotal  int64
 }
 
 // ClipboardOptions 是装配服务所需的参数。仅 Device 与 Store 必填，其余有默认值。
@@ -231,11 +242,21 @@ func (c *Clipboard) SetHistorySize(ctx context.Context, size int) error {
 	settings := c.settings
 	c.keep = size
 	c.history = c.prune(c.history)
+	cs := c.cloudSync
 	emit := c.emit
 	c.mu.Unlock()
 
 	err := c.saveSettings(ctx, settings)
 	c.persist()
+	if cs != nil {
+		go func(limit int) {
+			pruneCtx, cancel := context.WithTimeout(context.Background(), syncClipboardTimeout)
+			defer cancel()
+			if pruneErr := cs.Prune(pruneCtx, limit); pruneErr != nil {
+				slog.Warn("clipboard remote prune failed", "event", "clipboard_sync_failed", "error", pruneErr)
+			}
+		}(size)
+	}
 	if emit != nil {
 		emit()
 	}
@@ -250,8 +271,260 @@ func (c *Clipboard) Start(ctx context.Context) {
 	c.begin(ctx)
 }
 
-// Stop 结束监控并等待轮询循环，再写一次历史。应用退出时调用。
+// SetCloudSync 启停新复制文本自动同步至云端；关闭后仍可手动点击「发送到云端」。
+func (c *Clipboard) SetCloudSync(ctx context.Context, enabled bool) error {
+	c.mu.Lock()
+	if c.settings.CloudSync == enabled {
+		c.mu.Unlock()
+		return nil
+	}
+	c.settings.CloudSync = enabled
+	settings := c.settings
+	c.mu.Unlock()
+	return c.saveSettings(ctx, settings)
+}
+
+// AttachCloudSync 挂载跨端剪贴板云同步客户端（装配期调用）。
+func (c *Clipboard) AttachCloudSync(sync *CloudSync) {
+	c.mu.Lock()
+	c.cloudSync = sync
+	c.mu.Unlock()
+}
+
+// CloudSyncReady 报告是否已配置云同步服务与设备凭据。
+func (c *Clipboard) CloudSyncReady() bool {
+	c.mu.Lock()
+	cs := c.cloudSync
+	c.mu.Unlock()
+	return cs != nil && cs.Ready(context.Background())
+}
+
+// SendToCloud 手动将指定条目发送至云端剪贴板（文本或图片；本地文件路径不支持）。
+func (c *Clipboard) SendToCloud(ctx context.Context, entry domain.ClipboardEntry) error {
+	return c.SendToCloudWithProgress(ctx, entry, nil)
+}
+
+// SendToCloudWithProgress 发送条目至云端，并在上传图片字节时报告进度，同时携带当前保留条数上限（10/30/50）。
+func (c *Clipboard) SendToCloudWithProgress(ctx context.Context, entry domain.ClipboardEntry, onProgress func(done, total int64)) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.mu.Lock()
+	cs := c.cloudSync
+	keep := c.keep
+	c.mu.Unlock()
+	if cs == nil {
+		return fmt.Errorf("%w: cloud sync is not attached", domain.ErrCredentialMissing)
+	}
+	var imgBytes []byte
+	if entry.Kind == domain.ClipKindImage {
+		if entry.ImageRef == "" {
+			return fmt.Errorf("%w: clipboard image bytes are missing", domain.ErrUnsupportedClipboardFormat)
+		}
+		var err error
+		imgBytes, err = c.store.LoadImage(ctx, entry.ImageRef)
+		if err != nil {
+			return err
+		}
+	}
+	return cs.PushEntryWithOptions(ctx, entry, imgBytes, keep, onProgress)
+}
+
+// DownloadProgress 返回当前云端剪贴板图片下载进度。
+func (c *Clipboard) DownloadProgress() (done, total int64, active bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.dlDone, c.dlTotal, c.dlActive
+}
+
+// SyncRemote 从云端拉取最近 N 条（遵循当前记录范围 10/30/50）并合并到本地历史，不清空本地条目。
+func (c *Clipboard) SyncRemote(ctx context.Context) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.mu.Lock()
+	cs := c.cloudSync
+	limit := c.keep
+	c.mu.Unlock()
+	if cs == nil {
+		return 0, nil
+	}
+	hasImage := func(ref string) bool {
+		if c.store == nil || ref == "" {
+			return false
+		}
+		_, err := c.store.LoadImage(ctx, ref)
+		return err == nil
+	}
+	var lastEmit time.Time
+	onDownload := func(done, total int64) {
+		c.mu.Lock()
+		c.dlActive = true
+		c.dlDone = done
+		c.dlTotal = total
+		emit := c.emit
+		now := time.Now()
+		shouldEmit := emit != nil && (lastEmit.IsZero() || now.Sub(lastEmit) >= 60*time.Millisecond || (total > 0 && done >= total))
+		if shouldEmit {
+			lastEmit = now
+		}
+		c.mu.Unlock()
+		if shouldEmit {
+			emit()
+		}
+	}
+	defer func() {
+		c.mu.Lock()
+		wasActive := c.dlActive
+		c.dlActive = false
+		c.dlDone = 0
+		c.dlTotal = 0
+		emit := c.emit
+		c.mu.Unlock()
+		if wasActive && emit != nil {
+			emit()
+		}
+	}()
+	entries, images, err := cs.PullWithProgress(ctx, limit, hasImage, onDownload)
+	if err != nil {
+		return 0, err
+	}
+	if len(entries) == 0 {
+		return 0, nil
+	}
+	added := c.mergeRemote(entries, images)
+	return added, nil
+}
+
+func (c *Clipboard) mergeRemote(remote []domain.ClipboardEntry, images map[string][]byte) int {
+	for ref, data := range images {
+		if len(data) > 0 && c.store != nil {
+			_ = c.store.SaveImage(context.Background(), ref, data)
+		}
+	}
+	c.mu.Lock()
+	byHash := make(map[string]int, len(c.history))
+	byImgSHA := make(map[string]int, len(c.history))
+	for i, existing := range c.history {
+		byHash[existing.ContentHash] = i
+		if existing.Kind != domain.ClipKindImage && existing.Kind != domain.ClipKindFile {
+			byHash[kit.ClipContentHash(kit.ClipText(existing.Content))] = i
+		}
+		if existing.Kind == domain.ClipKindImage && existing.ImageRef != "" {
+			byImgSHA[strings.TrimPrefix(existing.ImageRef, kit.ClipHashPrefix)] = i
+		}
+	}
+	changed := false
+	mergedCount := 0
+	for _, item := range remote {
+		if item.ContentHash == "" || strings.TrimSpace(item.Content) == "" {
+			continue
+		}
+		idx, exists := byHash[item.ContentHash]
+		if !exists && item.Kind != domain.ClipKindImage && item.Kind != domain.ClipKindFile {
+			idx, exists = byHash[kit.ClipContentHash(kit.ClipText(item.Content))]
+		}
+		if !exists && item.Kind == domain.ClipKindImage && item.ImageRef != "" {
+			idx, exists = byImgSHA[strings.TrimPrefix(item.ImageRef, kit.ClipHashPrefix)]
+		}
+		if exists {
+			if item.CopiedAt.After(c.history[idx].CopiedAt) {
+				c.history[idx].CopiedAt = item.CopiedAt
+				changed = true
+			}
+			if item.Kind == domain.ClipKindImage && c.history[idx].ImageRef == "" && item.ImageRef != "" {
+				c.history[idx].ImageRef = item.ImageRef
+				c.history[idx].ImageBytes = item.ImageBytes
+				changed = true
+			}
+			continue
+		}
+		c.history = append(c.history, item)
+		newIdx := len(c.history) - 1
+		byHash[item.ContentHash] = newIdx
+		if item.Kind != domain.ClipKindImage && item.Kind != domain.ClipKindFile {
+			byHash[kit.ClipContentHash(kit.ClipText(item.Content))] = newIdx
+		}
+		if item.Kind == domain.ClipKindImage && item.ImageRef != "" {
+			byImgSHA[strings.TrimPrefix(item.ImageRef, kit.ClipHashPrefix)] = newIdx
+		}
+		changed = true
+		mergedCount++
+	}
+	var emit func()
+	if changed {
+		c.history = c.prune(c.history)
+		if len(c.history) > 0 {
+			top := c.history[0]
+			if c.latest == nil || top.CopiedAt.After(c.latest.CapturedAt) {
+				c.latest = &domain.ClipRecord{
+					Kind:       top.Kind,
+					Content:    top.Content,
+					Display:    top.Display,
+					Hash:       top.ContentHash,
+					ImageBytes: top.ImageBytes,
+					ImageRef:   top.ImageRef,
+					CapturedAt: top.CopiedAt,
+				}
+			}
+		}
+		emit = c.emit
+	}
+	c.mu.Unlock()
+	if changed {
+		c.persist()
+		if emit != nil {
+			emit()
+		}
+	}
+	return mergedCount
+}
+
+// StartCloudStream 启动单条 SSE 监听：云端有新条目时立即触发 SyncRemote，无需高频轮询。
+func (c *Clipboard) StartCloudStream(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.mu.Lock()
+	if c.cloudSync == nil || c.streamCancel != nil {
+		c.mu.Unlock()
+		return
+	}
+	cs := c.cloudSync
+	streamCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	c.streamCancel = cancel
+	c.streamDone = done
+	c.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		cs.WatchEvents(streamCtx, func() {
+			pullCtx, pullCancel := context.WithTimeout(streamCtx, syncClipboardTimeout)
+			defer pullCancel()
+			if _, err := c.SyncRemote(pullCtx); err != nil && streamCtx.Err() == nil {
+				slog.Warn("clipboard sse pull failed", "event", "clipboard_sync_failed", "error", err)
+			}
+		})
+	}()
+}
+
+func (c *Clipboard) stopCloudStream() {
+	c.mu.Lock()
+	cancel, done := c.streamCancel, c.streamDone
+	c.streamCancel, c.streamDone = nil, nil
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
+// Stop 结束监控与云同步事件流，再写一次历史。应用退出时调用。
 func (c *Clipboard) Stop() {
+	c.stopCloudStream()
 	c.stop()
 	c.flush()
 }
@@ -404,6 +677,9 @@ func (c *Clipboard) IgnoreTheNextCopy() {
 // record 把一次读取变为当前内容，并在其为新内容时转为一条历史记录。
 // 它是 watcher 的回调，运行在 watcher 的 goroutine 上。
 func (c *Clipboard) record(reading domain.ClipContent) {
+	if c.suppressed(reading) {
+		return
+	}
 	record := Record(reading)
 	if record.Content == "" && record.Display == "" {
 		// 无可读内容的富文本：既无可显示也无可匹配，不成条目。
@@ -417,10 +693,31 @@ func (c *Clipboard) record(reading domain.ClipContent) {
 	c.mu.Lock()
 	c.latest = &record
 	changed := c.append(record)
+	var autoPushEntry *domain.ClipboardEntry
+	if changed && c.settings.CloudSync && c.cloudSync != nil &&
+		record.Kind != domain.ClipKindImage && record.Kind != domain.ClipKindFile && len(c.history) > 0 {
+		for _, item := range c.history {
+			if item.ContentHash == record.Hash {
+				copied := item
+				autoPushEntry = &copied
+				break
+			}
+		}
+	}
 	emit := c.emit
 	c.mu.Unlock()
 	if changed {
 		c.persist()
+	}
+	if autoPushEntry != nil {
+		entry := *autoPushEntry
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), syncClipboardTimeout)
+			defer cancel()
+			if err := c.SendToCloud(ctx, entry); err != nil && !errors.Is(err, domain.ErrCredentialMissing) {
+				slog.Warn("clipboard auto cloud push failed", "event", "clipboard_sync_failed", "error", err)
+			}
+		}()
 	}
 	if emit != nil {
 		emit()
@@ -447,7 +744,12 @@ func (c *Clipboard) append(record domain.ClipRecord) bool {
 		return false
 	}
 	for index := range c.history {
-		if c.history[index].ContentHash != record.Hash {
+		same := c.history[index].ContentHash == record.Hash
+		if !same && record.Kind != domain.ClipKindImage && record.Kind != domain.ClipKindFile &&
+			c.history[index].Kind != domain.ClipKindImage && c.history[index].Kind != domain.ClipKindFile {
+			same = kit.ClipContentHash(kit.ClipText(c.history[index].Content)) == record.Hash
+		}
+		if !same {
 			continue
 		}
 		// 只有列表会显示出来的移动才算改变：同一秒内，条目已在应在的位置。
@@ -639,6 +941,12 @@ func (c *Clipboard) CopyAsync(entry domain.ClipboardEntry, done func(error)) {
 
 	go func() {
 		err := c.write(context.Background(), entry)
+		if err == nil {
+			// 大图写入系统剪贴板可能耗时数百毫秒；写完后刷新抑制起点，防止刚落地就被 watcher 读回产生重复条目。
+			c.mu.Lock()
+			c.writeAt = c.now()
+			c.mu.Unlock()
+		}
 		if done != nil {
 			done(err)
 		}
@@ -699,8 +1007,17 @@ func writeFingerprint(entry domain.ClipboardEntry) string {
 // touch 把持有某次复制的条目移回顶部，历史从未见过它时则记录之。调用方持有锁。
 func (c *Clipboard) touch(entry domain.ClipboardEntry) {
 	hash := entryHash(entry)
+	canonicalTextHash := ""
+	if entry.Kind != domain.ClipKindImage && entry.Kind != domain.ClipKindFile {
+		canonicalTextHash = kit.ClipContentHash(kit.ClipText(entry.Content))
+	}
 	for index := range c.history {
-		if c.history[index].ContentHash != hash {
+		cur := c.history[index]
+		matched := (entry.ID != "" && cur.ID == entry.ID) || cur.ContentHash == hash
+		if !matched && canonicalTextHash != "" && cur.Kind != domain.ClipKindImage && cur.Kind != domain.ClipKindFile {
+			matched = kit.ClipContentHash(kit.ClipText(cur.Content)) == canonicalTextHash
+		}
+		if !matched {
 			continue
 		}
 		c.history[index].CopiedAt = c.now()
@@ -714,6 +1031,7 @@ func (c *Clipboard) touch(entry domain.ClipboardEntry) {
 		Hash:       hash,
 		Files:      entry.Files,
 		ImageBytes: entry.ImageBytes,
+		ImageRef:   entry.ImageRef,
 		CapturedAt: c.now(),
 	})
 }
@@ -725,31 +1043,57 @@ func (c *Clipboard) suppressed(reading domain.ClipContent) bool {
 	return c.suppresses(reading)
 }
 
+func isTextLikeClipKind(kind domain.ClipKind) bool {
+	switch kind {
+	case domain.ClipKindText, domain.ClipKindURL, domain.ClipKindCode, domain.ClipKindJSON:
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeClipText(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
+}
+
 // suppresses 供持有锁的调用方使用的 suppressed。
 func (c *Clipboard) suppresses(reading domain.ClipContent) bool {
 	if !c.ignoreUntil.IsZero() && c.now().Before(c.ignoreUntil) {
 		// 合成复制开启的窗口：其中读到的任何内容都不是用户的复制。
 		return true
 	}
-	if c.writeValue == "" {
+	if c.writeValue == "" && c.writeKind != domain.ClipKindImage {
 		return false
 	}
-	if c.now().Sub(c.writeAt) > 2*c.interval {
+	window := 2 * c.interval
+	if c.writeKind == domain.ClipKindImage && window < 3*time.Second {
+		window = 3 * time.Second
+	}
+	if c.now().Sub(c.writeAt) > window {
 		c.writeValue = ""
+		c.writeKind = ""
 		return false
 	}
-	// 写出的文件列表以相同路径回来；写出的文本以相同文本回来。
-	if reading.Kind != c.writeKind {
+	// 图片经系统剪贴板（如 Windows CF_DIB）往返后会重编码 PNG，字节哈希和文本字段都无法逐字节比对，
+	// 因此在抑制窗口内任何读回的图片均视为刚写回的自身内容。
+	if c.writeKind == domain.ClipKindImage {
+		return reading.Kind == domain.ClipKindImage
+	}
+	if c.writeKind == domain.ClipKindFile {
+		if reading.Kind != domain.ClipKindFile {
+			return false
+		}
+		return normalizeClipText(strings.Join(reading.Files, "\n")) == normalizeClipText(c.writeValue)
+	}
+	// 文本类历史条目可能已归类为 url/code/json，而设备读回时统一标为 text。
+	if !isTextLikeClipKind(c.writeKind) || !isTextLikeClipKind(reading.Kind) {
 		return false
 	}
 	text := reading.Text
 	if text == "" {
 		text = reading.Display
 	}
-	if c.writeKind == domain.ClipKindFile {
-		text = strings.Join(reading.Files, "\n")
-	}
-	return strings.TrimSpace(text) == c.writeValue
+	return normalizeClipText(text) == normalizeClipText(c.writeValue)
 }
 
 // newerEntry 将两条条目按最新在前排序，相同时按 id 决出先后。

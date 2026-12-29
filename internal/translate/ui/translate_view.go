@@ -235,7 +235,7 @@ func (s *State) readingsLabel() string {
 	label := "注音"
 	if s.translation.annotation.status == annotationReady {
 		if count := len(s.annotatedWords()); count > 0 {
-			return label + " · " + strconv.Itoa(count) + " 个词"
+			return label + "  " + strconv.Itoa(count) + " 个词"
 		}
 	}
 	return label
@@ -325,10 +325,19 @@ func (s *State) translateFoot(c *ui.Context) {
 		Gap(float32(2)).
 		HandleInput(s.dragCard)
 	foot.Children(func() {
-		ui.Text(c, s.translationOrigin()).
-			FontSize(float32(presentation.SizeCardFoot)).
-			TextColor(presentation.ColorFooterInk).
-			SingleLine()
+		originKind, originDetail := s.translationOriginParts()
+		ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Shrink(0).Children(func() {
+			ui.Text(c, originKind).
+				FontSize(float32(presentation.SizeCardFoot)).
+				TextColor(presentation.ColorFooterInk).
+				SingleLine()
+			if originDetail != "" {
+				ui.Text(c, originDetail).
+					FontSize(float32(presentation.SizeCardFoot)).
+					TextColor(presentation.ColorFooterInk).
+					SingleLine()
+			}
+		})
 		ui.Spacer(c)
 		if s.translation.imageTaskID != 0 {
 			ui.Text(c, "已加入后台任务，可关闭浮窗").
@@ -350,34 +359,34 @@ func (s *State) translateFoot(c *ui.Context) {
 // translationOrigin 是脚部显示的翻译来源。
 // 免费档在设置里是一个条目、背后有多个端点，所以要显示实际服务的引擎（如「免费（微软）」）而非档位 id，
 // 否则用户无法知道文本去了哪里（产品设计 §12 要求）。
-func (s *State) translationOrigin() string {
+func (s *State) translationOriginParts() (string, string) {
 	switch s.translation.status {
 	case translateQRReady:
-		return "二维码识别"
+		return "二维码识别", ""
 	case translateReady:
 		if s.translation.image {
-			return "AI 图片翻译 · " + s.translation.result.ProviderName
+			return "AI 图片翻译", strings.TrimSpace(s.translation.result.ProviderName)
 		}
 		if name := strings.TrimSpace(s.translation.result.ProviderName); name != "" {
-			return "AI 翻译 · " + name
+			return "AI 翻译", name
 		}
 		if id := strings.TrimSpace(s.translation.result.ProviderID); id != "" {
-			return "AI 翻译 · " + id
+			return "AI 翻译", id
 		}
-		return "AI 翻译"
+		return "AI 翻译", ""
 	case translateLoading:
 		if s.translation.image {
-			return "AI 图片翻译 · 正在请求"
+			return "AI 图片翻译", "正在请求"
 		}
-		return "AI 翻译 · 正在请求"
+		return "AI 翻译", "正在请求"
 	default:
 		if s.translation.qr {
-			return "二维码识别"
+			return "二维码识别", ""
 		}
 		if s.translation.image {
-			return "截图翻译"
+			return "截图翻译", ""
 		}
-		return "划词翻译"
+		return "划词翻译", ""
 	}
 }
 

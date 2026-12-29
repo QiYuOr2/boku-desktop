@@ -149,6 +149,9 @@ var tvSVG []byte
 //go:embed tv-bilibili.svg
 var tvBilibiliSVG []byte
 
+//go:embed tokensci.svg
+var tokensciSVG []byte
+
 //go:embed chevron-right.svg
 var chevronRightSVG []byte
 
@@ -247,6 +250,9 @@ func Xbox() []byte      { return xboxSVG }
 // TVBilibili 返回追更 UP 主块标题所用的小电视标志。与 TV 是不同的绘制，
 // 以便同属一个色系的两种块仍能一眼区分。
 func TVBilibili() []byte { return tvBilibiliSVG }
+
+// TokensCI 返回 Tokens.ci 用量卡片与设置分区的图标。
+func TokensCI() []byte { return tokensciSVG }
 
 // ChevronRight 返回可点击行使用的紧凑展开标志。
 func ChevronRight() []byte { return chevronRightSVG }

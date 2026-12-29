@@ -31,11 +31,7 @@ func (s *State) cardNumbers(c *ui.Context, view panel.View, alwaysExpand bool) {
 		balance(c, view, &s.detailsOpen, alwaysExpand, s.providerMark(view.Panel.ProviderID).Bar)
 	}
 
-	// 刷新失败时数字仍留在屏幕上：旧答案只要标明是旧的，就比没有好；
-	// 标题行会说明失败原因并提供重试。
-	if view.Err != nil && view.HasSnapshot {
-		presentation.Notice(c, presentation.NoteDanger, presentation.FriendlyError(view.Err))
-	}
+	// 刷新失败且保留旧快照时，错误改由卡片右上角警告徽标悬停展示并支持点击重试，不在底部挤压正文。
 	if message := view.Snapshot.Message; message != "" {
 		presentation.Notice(c, presentation.NotePlain, message)
 	}

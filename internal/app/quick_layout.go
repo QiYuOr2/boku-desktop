@@ -39,6 +39,8 @@ func (s *State) quickLayoutBlocks(c *ui.Context) {
 			continue
 		}
 		switch id {
+		case "tokensci":
+			flyoutCard(c, func() { s.tokensciUI.QuickView(c, s.tokensciMark) })
 		case "anime":
 			flyoutCard(c, func() { s.animeUpdates(c) })
 		case "bilibili":
@@ -74,6 +76,8 @@ func (s *State) quickBlockAvailable(id string) bool {
 		return true
 	}
 	switch id {
+	case "tokensci":
+		return s.tokensciService != nil && s.tokensciService.Enabled() && s.tokensciService.Username() != "" && s.tokensciUI != nil
 	case "anime":
 		if s.animeService == nil || !s.animeService.Enabled() || s.animeService.Username() == "" {
 			return false

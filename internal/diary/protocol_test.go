@@ -1,6 +1,7 @@
 package diary
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -126,6 +127,19 @@ func TestMalformedSyncFixturesRejected(t *testing.T) {
 		{"malformed_snapshot_error_status.json", func(b []byte) error { _, err := DecodeSnapshotPutRequest(b); return err }},
 		{"malformed_attachment_bad_sha256.json", func(b []byte) error { _, err := DecodeAttachmentUploadRequest(b); return err }},
 		{"malformed_error_missing_code.json", func(b []byte) error { _, err := DecodeError(b); return err }},
+		{"malformed_clipboard_empty_text.json", func(b []byte) error {
+			var req struct {
+				Kind string `json:"kind"`
+				Text string `json:"text"`
+			}
+			if err := json.Unmarshal(b, &req); err != nil {
+				return ErrMalformed
+			}
+			if req.Kind != "image" && strings.TrimSpace(req.Text) == "" {
+				return ErrMalformed
+			}
+			return nil
+		}},
 	}
 
 	registered := make(map[string]bool, len(cases))

@@ -22,6 +22,7 @@ type appIcons struct {
 	gaugeMark        *ui.SVG
 	tvMark           *ui.SVG
 	bilibiliMark     *ui.SVG
+	tokensciMark     *ui.SVG
 	chevronRightMark *ui.SVG
 	clipboardMark    *ui.SVG
 	refreshMark      *ui.SVG
@@ -82,6 +83,7 @@ func loadAppIcons() (appIcons, error) {
 		{"GitHub", assets.GitHub, &icons.githubMark, presentation.LayeredNone},
 		{"TV", assets.TV, &icons.tvMark, presentation.LayeredNone},
 		{"Bilibili", assets.TVBilibili, &icons.bilibiliMark, presentation.LayeredNone},
+		{"TokensCI", assets.TokensCI, &icons.tokensciMark, presentation.LayeredNone},
 		{"chevron-right", assets.ChevronRight, &icons.chevronRightMark, presentation.LayeredNone},
 		{"clipboard", assets.Clipboard, &icons.clipboardMark, presentation.LayeredClipboard},
 		{"refresh", assets.Refresh, &icons.refreshMark, presentation.LayeredNone},

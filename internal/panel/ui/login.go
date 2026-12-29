@@ -40,6 +40,7 @@ func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool, cardHei
 			}
 			s.loginAction(c, view)
 		})
+		return
 	case view.Err != nil && !view.HasSnapshot:
 		ui.Column(c).FillWidth().Gap(float32(10)).Children(func() {
 			presentation.Notice(c, presentation.NoteDanger, presentation.FriendlyError(view.Err))
@@ -52,10 +53,7 @@ func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool, cardHei
 		})
 	default:
 		used, known := Used(view)
-		label := "—"
-		if known {
-			label = strconv.FormatInt(used, 10) + "%"
-		}
+		label := usedPercentLabel(used, known)
 		mark := s.providerMark(view.Panel.ProviderID)
 		windows := readWindows(view)
 		activeCount := countActiveWindows(view)
@@ -89,22 +87,20 @@ func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool, cardHei
 		}
 		stack.Children(func() {
 			if expanded {
-				line := formatQuotaWindowLine(quotaTitle(read(view), view.Snapshot.ObservedAt), compactMulti)
+				parts := formatQuotaWindowParts(quotaTitleParts(read(view), view.Snapshot.ObservedAt), compactMulti)
 				ui.Column(c).FillWidth().Gap(rowGap).Children(func() {
-					if line != "" || known {
-						align := ui.End
-						if compactMulti {
-							align = ui.Center
-						}
-						ui.Row(c).FillWidth().AlignItems(align).Gap(float32(8)).Children(func() {
-							if line != "" {
-								ui.Text(c, line).FontSize(float32(10)).Font(presentation.MonoFontFamily).TextColor(presentation.PanelFaint).SingleLine().Grow(1).MinWidth(0)
-							}
-							if known {
-								ui.Text(c, label).FontSize(primaryFont).FontWeight(700).Font(presentation.MonoFontFamily).LetterSpacing(-0.3).TextColor(presentation.PanelInk).SingleLine().Shrink(0)
-							}
-						})
+					align := ui.End
+					if compactMulti {
+						align = ui.Center
 					}
+					ui.Row(c).FillWidth().AlignItems(align).Gap(float32(8)).Children(func() {
+						if len(parts) > 0 {
+							quotaMetaRow(c, parts, float32(10), true)
+						} else {
+							ui.Spacer(c)
+						}
+						quotaUsedText(c, used, known, primaryFont, 700, -0.3)
+					})
 					presentation.ProgressBarSized(c, used, mark.Bar, barHeight, label, "已用额度")
 				})
 			} else {
@@ -115,13 +111,16 @@ func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool, cardHei
 					continue
 				}
 				extraUsed := 100 - extra.remaining
-				extraPct := strconv.FormatInt(extraUsed, 10) + "%"
-				extraLine := formatQuotaWindowLine(quotaTitle(extra, view.Snapshot.ObservedAt), compactMulti)
+				extraPct := usedPercentLabel(extraUsed, true)
+				extraParts := formatQuotaWindowParts(quotaTitleParts(extra, view.Snapshot.ObservedAt), compactMulti)
 				ui.Column(c).FillWidth().Gap(rowGap).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-						ui.Text(c, extraLine).FontSize(float32(10)).Font(presentation.MonoFontFamily).TextColor(presentation.PanelFaint).SingleLine().Grow(1).MinWidth(0)
-						ui.Text(c, extraPct).
-							FontSize(extraFont).FontWeight(600).Font(presentation.MonoFontFamily).TextColor(presentation.PanelInk).SingleLine().Shrink(0)
+						if len(extraParts) > 0 {
+							quotaMetaRow(c, extraParts, float32(10), true)
+						} else {
+							ui.Spacer(c)
+						}
+						quotaUsedText(c, extraUsed, true, extraFont, 600, 0)
 					})
 					presentation.ProgressBarSized(c, extraUsed, presentation.ColorText, barHeight, extraPct, "附加周期已用额度")
 				})
@@ -129,10 +128,7 @@ func (s *State) quotaBody(c *ui.Context, view panel.View, expanded bool, cardHei
 		})
 	}
 
-	// 刷新失败时进度条仍留在屏幕上：旧答案只要标明是旧的，就比没有好。
-	if view.Err != nil && view.HasSnapshot {
-		presentation.Notice(c, presentation.NoteDanger, presentation.FriendlyError(view.Err))
-	}
+	// 刷新失败且保留旧快照时，错误改由卡片右上角警告徽标悬停展示并支持点击重试，不在底部挤压正文。
 	if message := view.Snapshot.Message; message != "" {
 		presentation.Notice(c, presentation.NotePlain, message)
 	}
@@ -210,11 +206,77 @@ func (s *State) providerName(providerID string) string {
 // 该工作在主线程之外运行：macOS 上查找 CLI 需要询问用户的登录 shell，可能耗时；
 // 点击回调必须立即返回，绝不能等待其它进程。
 // loginFailure 说明登录为何无法启动，措辞指向按钮对应的服务。
-func formatQuotaWindowLine(line string, ultraCompact bool) string {
-	if ultraCompact {
-		return strings.ReplaceAll(line, "下次重置 ", "")
+func quotaUsedText(c *ui.Context, used int64, known bool, valueSize float32, weight int, tracking float32) {
+	labelSize := float32(10)
+	gap := float32(3)
+	if valueSize >= 14 {
+		labelSize = 10.5
 	}
-	return compactQuotaLine(line)
+	if valueSize >= 16 {
+		gap = 4
+	}
+	valueText := "—"
+	if known {
+		valueText = strconv.FormatInt(used, 10) + "%"
+	}
+	ui.Row(c).AlignItems(ui.Baseline).Gap(gap).Shrink(0).Children(func() {
+		ui.Text(c, "已用").FontSize(labelSize).TextColor(presentation.PanelFaint).SingleLine()
+		num := ui.Text(c, valueText).
+			FontSize(valueSize).
+			FontWeight(weight).
+			Font(presentation.MonoFontFamily).
+			TextColor(presentation.PanelInk).
+			SingleLine()
+		if tracking != 0 {
+			num.LetterSpacing(tracking)
+		}
+	})
+}
+
+func formatQuotaWindowParts(parts []string, ultraCompact bool) []string {
+	if len(parts) == 0 {
+		return nil
+	}
+	totalLen := 0
+	for _, p := range parts {
+		totalLen += len(p)
+	}
+	compact := totalLen > 28
+	out := make([]string, len(parts))
+	for i, p := range parts {
+		switch {
+		case ultraCompact:
+			p = strings.ReplaceAll(p, "下次重置 ", "")
+		case compact:
+			p = strings.ReplaceAll(p, "下次重置 ", "重置 ")
+			p = strings.ReplaceAll(p, " / ", "/")
+		}
+		out[i] = p
+	}
+	return out
+}
+
+func quotaMetaRow(c *ui.Context, parts []string, fontSize float32, grow bool) {
+	row := ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Clip()
+	if grow {
+		row = row.Grow(1).MinWidth(0)
+	} else {
+		row = row.FillWidth()
+	}
+	row.Children(func() {
+		for i, part := range parts {
+			txt := ui.Text(c, part).
+				FontSize(fontSize).
+				Font(presentation.MonoFontFamily).
+				TextColor(presentation.PanelFaint).
+				SingleLine()
+			if i == len(parts)-1 {
+				txt.MinWidth(0)
+			} else {
+				txt.Shrink(0)
+			}
+		}
+	})
 }
 
 func countActiveWindows(view panel.View) int {
@@ -228,15 +290,6 @@ func countActiveWindows(view panel.View) int {
 		}
 	}
 	return n
-}
-
-func compactQuotaLine(line string) string {
-	if len(line) <= 32 {
-		return line
-	}
-	s := strings.ReplaceAll(line, "下次重置 ", "重置 ")
-	s = strings.ReplaceAll(s, " / ", "/")
-	return s
 }
 
 func loginFailure(err error, name string) string {

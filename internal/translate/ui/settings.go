@@ -61,7 +61,7 @@ func (s *State) providerPicker(c *ui.Context, settings translate.Settings) {
 	cards := pickerTranslateCards(s.translateCards())
 	free, keyed := splitTranslateCards(cards)
 	if len(free) > 0 {
-		presentation.SettingsGroup(c, "基础翻译 · 免费", func() {
+		presentation.SettingsGroup(c, "基础翻译（免费）", func() {
 			for index, card := range free {
 				if index > 0 {
 					presentation.SettingsDivider(c)

@@ -85,3 +85,58 @@ func TestRawExactHeadersSkipsDefaultUserAgent(t *testing.T) {
 		t.Fatalf("status = %d, want 200", resp.Status)
 	}
 }
+
+func TestRawReportsUploadAndDownloadProgress(t *testing.T) {
+	payload := []byte(strings.Repeat("x", 96*1024))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var buf [4096]byte
+		total := 0
+		for {
+			n, err := r.Body.Read(buf[:])
+			total += n
+			if err != nil {
+				break
+			}
+		}
+		if total != len(payload) {
+			t.Errorf("server received %d bytes, want %d", total, len(payload))
+		}
+		w.Header().Set("Content-Length", "98304")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+
+	var upLast, upTotal int64
+	var downLast, downTotal int64
+	upCalls, downCalls := 0, 0
+	client := New(Options{HTTPClient: server.Client()})
+	resp, err := client.Raw(context.Background(), http.MethodPut, server.URL, nil, payload, RawOptions{
+		OnUploadProgress: func(done, total int64) {
+			if done < upLast {
+				t.Errorf("upload progress regressed: %d < %d", done, upLast)
+			}
+			upLast, upTotal = done, total
+			upCalls++
+		},
+		OnDownloadProgress: func(done, total int64) {
+			if done < downLast {
+				t.Errorf("download progress regressed: %d < %d", done, downLast)
+			}
+			downLast, downTotal = done, total
+			downCalls++
+		},
+	})
+	if err != nil {
+		t.Fatalf("Raw: %v", err)
+	}
+	if len(resp.Body) != len(payload) {
+		t.Fatalf("resp body = %d bytes, want %d", len(resp.Body), len(payload))
+	}
+	if upCalls < 2 || upLast != int64(len(payload)) || upTotal != int64(len(payload)) {
+		t.Fatalf("upload progress: calls=%d done=%d total=%d", upCalls, upLast, upTotal)
+	}
+	if downCalls < 2 || downLast != int64(len(payload)) || downTotal != int64(len(payload)) {
+		t.Fatalf("download progress: calls=%d done=%d total=%d", downCalls, downLast, downTotal)
+	}
+}

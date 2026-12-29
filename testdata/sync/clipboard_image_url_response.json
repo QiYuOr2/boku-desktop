@@ -1,0 +1,8 @@
+{
+  "itemId": "0196a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+  "url": "https://storage.example.invalid/relay/download?sig=test",
+  "expiresAt": "2026-12-28T10:15:00Z",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "size": 1024,
+  "mimeType": "image/png"
+}

@@ -102,13 +102,21 @@ func (s *State) dashboardHeaderBar(c *ui.Context) {
 			TextColor(presentation.ColorText).
 			SingleLine().
 			Shrink(0)
-		ui.Text(c, dashboardMonoDate(time.Now())).
-			FontSize(float32(11)).
-			Font(presentation.MonoFontFamily).
-			LetterSpacing(0.4).
-			TextColor(presentation.ColorTextFaint).
-			SingleLine().
-			Shrink(0)
+		dateText, weekText := dashboardMonoDateParts(time.Now())
+		ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Shrink(0).Children(func() {
+			ui.Text(c, dateText).
+				FontSize(float32(11)).
+				Font(presentation.MonoFontFamily).
+				LetterSpacing(0.4).
+				TextColor(presentation.ColorTextFaint).
+				SingleLine()
+			ui.Text(c, weekText).
+				FontSize(float32(11)).
+				Font(presentation.MonoFontFamily).
+				LetterSpacing(0.4).
+				TextColor(presentation.ColorTextFaint).
+				SingleLine()
+		})
 		ui.Spacer(c)
 		if s.dashboardEditing {
 			ui.Row(c).AlignItems(ui.Center).Gap(float32(6)).Padding(0, float32(6), 0, 0).Children(func() {
@@ -221,9 +229,9 @@ func (s *State) dashboardSyncStatusPill(c *ui.Context) {
 	}
 }
 
-func dashboardMonoDate(now time.Time) string {
+func dashboardMonoDateParts(now time.Time) (string, string) {
 	weekdays := [...]string{"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"}
-	return fmt.Sprintf("%04d.%02d.%02d · %s", now.Year(), now.Month(), now.Day(), weekdays[now.Weekday()])
+	return fmt.Sprintf("%04d.%02d.%02d", now.Year(), now.Month(), now.Day()), weekdays[now.Weekday()]
 }
 
 func (s *State) dashboardBentoGrid(c *ui.Context, available []string, items []preferences.DashboardItem) {
@@ -282,7 +290,7 @@ func (s *State) dashboardBentoGrid(c *ui.Context, available []string, items []pr
 						Border(1, presentation.ColorBorder).
 						Padding(float32(4), float32(6)).
 						Children(func() {
-							ui.Text(c, fmt.Sprintf("%d·%d", r+1, col+1)).
+							ui.Text(c, fmt.Sprintf("%d,%d", r+1, col+1)).
 								FontSize(float32(8.5)).
 								Font(presentation.MonoFontFamily).
 								TextColor(presentation.ColorTextFaint.Alpha(0.75)).
@@ -295,7 +303,7 @@ func (s *State) dashboardBentoGrid(c *ui.Context, available []string, items []pr
 		var resizePreviewItem *preferences.DashboardItem
 		var resizeTargetCol, resizeTargetRow int
 
-		for _, item := range items {
+		for idx, item := range items {
 			x, y, w, h := bentoRect(item.Col, item.Row, item.ColSpan, item.RowSpan, cellW)
 			if s.dashboardEditing {
 				isResizing := s.dashboardResizingID == item.ID
@@ -315,7 +323,7 @@ func (s *State) dashboardBentoGrid(c *ui.Context, available []string, items []pr
 					s.dashboardResizeHandles(c, item, available, x, y, w, h, cellW)
 				}
 			} else {
-				s.dashboardNormalCard(c, item, x, y, w, h)
+				s.dashboardNormalCard(c, item, idx, x, y, w, h)
 			}
 		}
 
@@ -404,7 +412,7 @@ func dashboardToolIcon(c *ui.Context, key string, mark *ui.SVG, label string) bo
 	btn := presentation.ControlElevation(ui.ButtonBase(c).
 		Label(label).
 		Tooltip(label).
-		Size(float32(30), float32(30)).
+		Size(float32(28), float32(28)).
 		Radius(presentation.RadiusField).
 		Background(presentation.ColorSurface).
 		Border(1, presentation.ColorBorder).
@@ -421,13 +429,14 @@ func dashboardToolIcon(c *ui.Context, key string, mark *ui.SVG, label string) bo
 		btn = btn.Background(presentation.ColorHover)
 		ink = presentation.ColorText
 	}
+	btn = presentation.ApplyPressFeedback(btn)
 	btn.Children(func() {
 		if mark != nil {
 			motion := presentation.IconMotionPop
 			if key == "refresh" {
 				motion = presentation.IconMotionSpin
 			}
-			presentation.AnimatedIcon(c, mark, float32(15), ink, btn.Hovered() || btn.Focused(), motion)
+			presentation.AnimatedIcon(c, mark, float32(14), ink, btn.Hovered() || btn.Focused(), motion)
 		}
 	})
 	return btn.Clicked()
@@ -437,8 +446,8 @@ func dashboardCompactAction(c *ui.Context, key, label string, primary bool) bool
 	c.Key("dash-act-" + key)
 	btn := ui.ButtonBase(c).
 		Label(label).
-		Height(float32(30)).
-		Padding(0, float32(12)).
+		Height(float32(28)).
+		Padding(0, float32(10)).
 		Radius(presentation.RadiusField).
 		Transition(presentation.HoverTransition).
 		Focusable().
@@ -466,6 +475,7 @@ func dashboardCompactAction(c *ui.Context, key, label string, primary bool) bool
 			btn = btn.Background(presentation.ColorHover)
 		}
 	}
+	btn = presentation.ApplyPressFeedback(btn)
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(presentation.SizeSmall).FontWeight(500).TextColor(ink).SingleLine()
 	})
@@ -584,13 +594,14 @@ func renderScrollFadeMasks(c *ui.Context, scrollState *ui.ScrollState, topRadius
 	}
 }
 
-func (s *State) dashboardNormalCard(c *ui.Context, item preferences.DashboardItem, x, y, w, h float32) {
+func (s *State) dashboardNormalCard(c *ui.Context, item preferences.DashboardItem, idx int, x, y, w, h float32) {
 	c.Key("bento-card-" + item.ID)
 	card := presentation.CardSurface(ui.Box(c).
 		Absolute().Left(x).Top(y).Size(w, h).
 		Background(presentation.ColorSurface).
 		Border(1, presentation.ColorBorder).
 		Radius(presentation.RadiusPanel).
+		Transition(presentation.StaggerCardTransition(idx)).
 		Clip())
 	if s.isProviderBlock(item.ID) {
 		card.Children(func() {
@@ -606,6 +617,18 @@ func (s *State) dashboardNormalCard(c *ui.Context, item preferences.DashboardIte
 			ui.Column(c).
 				Fill().
 				Padding(float32(12), presentation.SettingRowPadX).
+				Children(func() {
+					s.dashboardCardBody(c, item.ID, w, h)
+				})
+		})
+		return
+	}
+	if item.ID == preferences.DashboardBlockTokensCI {
+		// Tokens.ci 卡片自带月/年/全部自适应柱图与热力图，不套滚动容器。
+		card.Children(func() {
+			ui.Column(c).
+				Fill().
+				Padding(float32(14), presentation.SettingRowPadX).
 				Children(func() {
 					s.dashboardCardBody(c, item.ID, w, h)
 				})
@@ -870,20 +893,22 @@ func (s *State) dashboardResizeHandles(c *ui.Context, item preferences.Dashboard
 }
 
 func (s *State) dashboardHiddenBar(c *ui.Context, available []string, hidden []string) {
-	presentation.SurfaceCard(c, func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-			ui.Text(c, "已隐藏").
-				FontSize(presentation.SizeSmall).
-				FontWeight(500).
-				TextColor(presentation.ColorTextMuted).
-				SingleLine()
-			for _, id := range hidden {
-				blockID := id
-				c.Key("bento-restore-" + blockID)
-				if presentation.DesignButton(c, "+ "+s.dashboardBlockTitle(blockID), presentation.ButtonSecondary).Clicked() {
-					s.setDashboardCardVisible(blockID, true, available)
+	ui.Box(c).Key("dashboard-hidden-bar").FillWidth().Transition(presentation.RevealTransition()).Children(func() {
+		presentation.SurfaceCard(c, func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
+				ui.Text(c, "已隐藏").
+					FontSize(presentation.SizeSmall).
+					FontWeight(500).
+					TextColor(presentation.ColorTextMuted).
+					SingleLine()
+				for _, id := range hidden {
+					blockID := id
+					c.Key("bento-restore-" + blockID)
+					if presentation.DesignButton(c, "+ "+s.dashboardBlockTitle(blockID), presentation.ButtonSecondary).Clicked() {
+						s.setDashboardCardVisible(blockID, true, available)
+					}
 				}
-			}
+			})
 		})
 	})
 }
@@ -914,6 +939,10 @@ func (s *State) dashboardCardBody(c *ui.Context, id string, cardWidth, cardHeigh
 		return
 	}
 	switch id {
+	case preferences.DashboardBlockTokensCI:
+		if s.tokensciUI != nil {
+			s.tokensciUI.DashboardView(c, s.tokensciMark, cardWidth, cardHeight)
+		}
 	case preferences.DashboardBlockClipboard:
 		if s.clipboardUI != nil {
 			s.clipboardUI.DashboardContent(c, s.clipboardDesign(), dashboardClipboardLimit(cardHeight), func() {
@@ -944,6 +973,9 @@ func (s *State) availableDashboardBlocks() []string {
 	if s.clipboard != nil {
 		available = append(available, preferences.DashboardBlockClipboard)
 	}
+	if s.tokensciService != nil && s.tokensciService.Enabled() && s.tokensciService.Username() != "" && s.tokensciUI != nil {
+		available = append(available, preferences.DashboardBlockTokensCI)
+	}
 	if s.animeService != nil && s.animeService.Enabled() && s.animeService.Username() != "" {
 		available = append(available, preferences.DashboardBlockAnime)
 	}
@@ -963,6 +995,8 @@ func (s *State) dashboardBlockTitle(id string) string {
 		}
 	}
 	switch id {
+	case preferences.DashboardBlockTokensCI:
+		return "Tokens 用量"
 	case preferences.DashboardBlockClipboard:
 		return "剪贴板"
 	case preferences.DashboardBlockAnime:
@@ -1047,6 +1081,11 @@ func (s *State) selectToolsTab(kind toolsTabKind) {
 	if s.toolsTab == kind {
 		return
 	}
+	if int(kind) < int(s.toolsTab) {
+		s.toolsTabDir = -1
+	} else {
+		s.toolsTabDir = 1
+	}
 	s.toolsTab = kind
 	switch kind {
 	case toolsTabTranslation:
@@ -1106,22 +1145,30 @@ func (s *State) toolsPageView(c *ui.Context) {
 			ui.Spacer(c)
 			s.windowCaptionControls(c, false)
 		})
-		ui.Column(c).FillWidth().Grow(1).Children(func() {
-			switch active {
-			case toolsTabTranslation:
-				s.translationUI.TranslationHistoryView(c)
-			case toolsTabQR:
-				s.translationUI.QRHistoryView(c)
-			default:
-				s.clipboardUI.PageView(c, s.clipboardDesign())
-			}
+		ui.Box(c).FillWidth().Grow(1).Clip().Children(func() {
+			ui.Column(c).
+				Key(fmt.Sprintf("tools-tab-pane-%d", active)).
+				Fill().
+				Transition(presentation.DirectionalPageTransition(s.toolsTabDir, false)).
+				Children(func() {
+					switch active {
+					case toolsTabTranslation:
+						s.translationUI.TranslationHistoryView(c)
+					case toolsTabQR:
+						s.translationUI.QRHistoryView(c)
+					default:
+						s.clipboardUI.PageView(c, s.clipboardDesign())
+					}
+				})
 		})
 	})
 }
 
+type toolsTabIndicatorMatch struct{}
+
 func (s *State) toolsTabButton(c *ui.Context, tab toolsTabItem, active bool) {
 	c.Key("tools-tab-" + tab.label)
-	btn := ui.ButtonBase(c).Label(tab.label).FillHeight().Background(ui.Transparent).Cursor(ui.CursorPointer)
+	btn := ui.ButtonBase(c).Label(tab.label).FillHeight().Background(ui.Transparent).Transition(presentation.HoverTransition).Cursor(ui.CursorPointer)
 	ink := presentation.ColorTextMuted
 	weight := 500
 	if active {
@@ -1130,6 +1177,7 @@ func (s *State) toolsTabButton(c *ui.Context, tab toolsTabItem, active bool) {
 	} else if btn.Hovered() || btn.Focused() {
 		ink = presentation.ColorText
 	}
+	btn = presentation.ApplyPressFeedback(btn)
 	btn.Children(func() {
 		ui.Column(c).FillHeight().AlignItems(ui.Stretch).Children(func() {
 			ui.Spacer(c)
@@ -1141,12 +1189,14 @@ func (s *State) toolsTabButton(c *ui.Context, tab toolsTabItem, active bool) {
 					SingleLine()
 			})
 			ui.Spacer(c)
-			ui.Box(c).FillWidth().Padding(0, float32(10)).Children(func() {
-				indicator := ui.Box(c).FillWidth().Height(float32(2)).Radius(float32(2))
+			ui.Box(c).FillWidth().Height(float32(2)).Padding(0, float32(10)).Children(func() {
 				if active {
-					indicator.Background(presentation.ColorBrand)
-				} else {
-					indicator.Background(ui.Transparent)
+					ui.Box(c).
+						Key("tools-tab-indicator").
+						Fill().
+						Radius(float32(2)).
+						Background(presentation.ColorBrand).
+						Transition(presentation.IndicatorMatchTransition(toolsTabIndicatorMatch{}))
 				}
 			})
 		})

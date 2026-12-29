@@ -1,0 +1,26 @@
+{
+  "status": "upload_required",
+  "item": {
+    "id": "0196a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+    "kind": "image",
+    "contentHash": "img:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "display": "图片 · 1.0 KB",
+    "image": {
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "size": 1024,
+      "mimeType": "image/png"
+    },
+    "sourceDevice": "0196a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a01",
+    "copiedAt": "2026-12-28T10:05:00Z",
+    "expiresAt": "2027-01-04T10:05:00Z"
+  },
+  "upload": {
+    "url": "https://storage.example.invalid/relay/upload?sig=test",
+    "method": "PUT",
+    "headers": {
+      "Content-Type": "image/png",
+      "Content-Length": "1024"
+    },
+    "expiresAt": "2026-12-28T10:20:00Z"
+  }
+}

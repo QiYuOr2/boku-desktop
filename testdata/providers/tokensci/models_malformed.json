@@ -1,0 +1,10 @@
+{
+  "username": "octocat",
+  "models": [
+    {
+      "model": "",
+      "tokens": -100,
+      "cost": 1.0
+    }
+  ]
+}

@@ -3,7 +3,7 @@ package live
 import "strings"
 
 // splitSentences 只处理最终文本：识别器修正句子时，partial（未定稿）末尾的标点
-// 会移动。
+// 会移动。停顿时长分段由 speechClock 独立判定。
 func splitSentences(text string) []string {
 	var sentences []string
 	start := 0

@@ -15,6 +15,7 @@ const (
 	quickBlockGrok          = "grok"
 	quickBlockGitHubActions = "github_actions"
 	quickBlockSmartEnergy   = "smartenergy"
+	quickBlockTokensCI      = "tokensci"
 	quickBlockBilibili      = "bilibili"
 	quickBlockAnime         = "anime"
 	quickBlockClipboard     = "clipboard"
@@ -22,7 +23,7 @@ const (
 	quickLayoutSectionName  = "quick-window-layout"
 )
 
-var defaultQuickBlockOrder = []string{quickBlockPlaytime, quickBlockDeepSeek, quickBlockCodex, quickBlockAntigravity, quickBlockGrok, quickBlockGitHubActions, quickBlockSmartEnergy, quickBlockAnime, quickBlockBilibili, quickBlockClipboard}
+var defaultQuickBlockOrder = []string{quickBlockPlaytime, quickBlockDeepSeek, quickBlockCodex, quickBlockAntigravity, quickBlockGrok, quickBlockGitHubActions, quickBlockSmartEnergy, quickBlockTokensCI, quickBlockAnime, quickBlockBilibili, quickBlockClipboard}
 
 type QuickWindowLayout struct {
 	order  []string

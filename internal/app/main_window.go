@@ -124,9 +124,33 @@ func (s *State) transitionMainPage(next presentation.PageTarget, activeWindow bo
 	if activeWindow && prev != "" && prev != next {
 		s.onLeaveMainPage(prev)
 	}
+	if prev != "" && prev != next {
+		if mainPageOrder(next) < mainPageOrder(prev) {
+			s.mainPageDir = -1
+		} else {
+			s.mainPageDir = 1
+		}
+	}
 	s.mainPage = next
 	if !activeWindow || prev != next {
 		s.onEnterMainPage(next)
+	}
+}
+
+func mainPageOrder(page presentation.PageTarget) int {
+	switch page {
+	case presentation.PageDashboard:
+		return 0
+	case presentation.PageDiary:
+		return 1
+	case presentation.PageFlash:
+		return 2
+	case presentation.PageTools:
+		return 3
+	case presentation.PageSettings:
+		return 4
+	default:
+		return 0
 	}
 }
 
@@ -160,6 +184,9 @@ func (s *State) onEnterMainPage(page presentation.PageTarget) {
 		s.credentialUI.LoadCredentials()
 		if s.diaryUI != nil {
 			s.diaryUI.ReloadSyncSettings()
+		}
+		if s.tokensciUI != nil {
+			s.tokensciUI.ReloadSettings()
 		}
 	}
 }
@@ -234,6 +261,8 @@ func settingsSectionFromName(name string) (settingsSectionKind, bool) {
 		return sectionDiary, true
 	case "flash":
 		return sectionFlash, true
+	case "tokensci", "tokens":
+		return sectionTokensCI, true
 	case "anime":
 		return sectionAnime, true
 	case "bilibili":
@@ -269,11 +298,21 @@ func (s *State) mainWindowView(c *ui.Context) {
 				brand = s.brandBitmap
 			}
 			presentation.AppRailWithBrand(c, s.mainPage, brand, s.usesCustomTitleBar(), primary, bottom, s.selectMainPage)
-			ui.Column(c).Fill().Grow(1).Background(presentation.ColorCanvas).Children(func() {
-				s.activeMainPageView(c)
+			ui.Box(c).Fill().Grow(1).Clip().Background(presentation.ColorCanvas).Children(func() {
+				pageKey := s.mainPage
+				if pageKey == "" {
+					pageKey = s.defaultMainPage()
+				}
+				ui.Column(c).
+					Key("main-page-" + string(pageKey)).
+					Fill().
+					Background(presentation.ColorCanvas).
+					Transition(presentation.DirectionalPageTransition(s.mainPageDir, true)).
+					Children(func() {
+						s.activeMainPageView(c)
+					})
 			})
 		})
-		s.updateCheckDialogView(c)
 	})
 }
 

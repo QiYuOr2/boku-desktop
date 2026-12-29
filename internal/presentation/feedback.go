@@ -170,26 +170,31 @@ func NoteColor(kind NoteKind) ui.Color {
 }
 
 // Notice 绘制一行安静的提示：控件下方的注记（“已保存。”），或一节在其开关下方的
-// 说明。它是文字而非面板，因为一句话不是家具。
+// 说明。它是文字而非面板，因为一句话不是家具。带展开与折叠退场动效。
 func Notice(c *ui.Context, kind NoteKind, text string) {
 	if text == "" {
 		return
 	}
 	ui.Text(c, text).
+		Key("notice-" + text).
 		FontSize(SizeSmall).
 		TextColor(NoteColor(kind)).
 		Wrap().
-		LineHeight(1.5)
+		LineHeight(1.5).
+		Transition(RevealTransition())
 }
 
 // NoticePanel 是页面上唯一一条不可错过的提示：用警告色着色的带边框色条，内含一行小字。
 // 它是面板而非又一行正文，设计画得很紧——上下各 6——因为其下的行才是页面的用途。
 func NoticePanel(c *ui.Context, text string) {
-	ui.Box(c).FillWidth().
+	ui.Box(c).
+		Key("notice-panel-"+text).
+		FillWidth().
 		Background(ColorWarningFill).
 		Border(1, ColorWarningBorder).
 		Radius(RadiusField).
 		Padding(float32(6), float32(10)).
+		Transition(RevealTransition()).
 		Children(func() {
 			ui.Text(c, text).
 				FontSize(SizeFine).

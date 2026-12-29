@@ -141,7 +141,7 @@ func (s *ViewModel) bilibiliCreatorCard(c *ui.Context, uid int64, update domain.
 							ui.Spinner(c)
 						}
 					})
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(10)).Children(func() {
 						if hasName {
 							ui.Text(c, fmt.Sprintf("UID %d", uid)).
 								FontSize(float32(11)).
@@ -150,11 +150,6 @@ func (s *ViewModel) bilibiliCreatorCard(c *ui.Context, uid int64, update domain.
 								SingleLine().
 								Shrink(0)
 							if summary != "" {
-								ui.Text(c, "·").
-									FontSize(float32(11)).
-									TextColor(presentation.ColorTextFaint).
-									SingleLine().
-									Shrink(0)
 								ui.Text(c, summary).
 									FontSize(float32(11.5)).
 									TextColor(presentation.ColorTextMuted).

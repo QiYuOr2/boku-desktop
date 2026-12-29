@@ -1,6 +1,10 @@
 package presentation
 
-import "github.com/egoist/mygo/ui"
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // SettingsPanel 是单层硬件模块面板：落在暖铝/哑光黑底盘上，1px 机械边界 + 6px 精密圆角。
 func SettingsPanel(c *ui.Context, body func()) {
@@ -55,6 +59,7 @@ func SettingsDivider(c *ui.Context) {
 // TactileSwitch 绘制 Braun / Teenage Engineering 实体拨动开关（44×22）：
 // 开启态：信号橙槽道 + 左侧 I 竖标 + 右侧精密白钮（中心橙点）；
 // 关闭态：内凹中性槽道 + 左侧白钮 + 右侧 O 空心圆标。
+// 拨动时圆钮以物理弹簧滑移，轨道色平滑过渡，按下具微缩反馈。
 func TactileSwitch(c *ui.Context, on *bool, label string, onToggle func(bool)) ui.Element {
 	state := on != nil && *on
 	trackBg := ColorTrack
@@ -67,10 +72,8 @@ func TactileSwitch(c *ui.Context, on *bool, label string, onToggle func(bool)) u
 		Label(label).
 		Size(float32(44), float32(22)).
 		Radius(float32(11)).
-		Padding(float32(2), float32(3)).
 		Background(trackBg).
 		Border(1, borderCol).
-		AlignItems(ui.Center).
 		Focusable().
 		Role(ui.RoleSwitch).
 		Checked(state).
@@ -84,30 +87,57 @@ func TactileSwitch(c *ui.Context, on *bool, label string, onToggle func(bool)) u
 			btn = btn.Border(1, ColorTextMuted)
 		}
 	}
+	btn = ApplyPressFeedback(btn)
+
+	target := float32(0)
+	if state {
+		target = 1
+	}
+	p := btn.Spring("switch-thumb", target, ui.SpringOptions{
+		Duration: 260 * time.Millisecond,
+		Bounce:   0.22,
+	})
+	clamped := max(float32(0), min(float32(1), p))
+
 	btn.Children(func() {
-		if state {
-			ui.Box(c).Size(float32(14), float32(14)).Shrink(0).Center().Children(func() {
-				ui.Box(c).Size(float32(1.5), float32(7)).Radius(1).Background(ui.Hex("#FFFFFF").Alpha(0.88))
-			})
-			ui.Spacer(c)
-			ui.Box(c).Size(float32(16), float32(16)).Shrink(0).Radius(999).
-				Background(ui.Hex("#FFFFFF")).
+		if clamped > 0.02 {
+			ui.Box(c).Absolute().Left(float32(4)).Top(float32(4)).
+				Size(float32(14), float32(14)).
+				Opacity(clamped).
+				PassThrough().
 				Center().
 				Children(func() {
-					ui.Box(c).Size(float32(4), float32(4)).Radius(999).Background(ColorBrand)
+					ui.Box(c).Size(float32(1.5), float32(7)).Radius(1).Background(ui.Hex("#FFFFFF").Alpha(0.88))
 				})
-			return
 		}
-		ui.Box(c).Size(float32(16), float32(16)).Shrink(0).Radius(999).
-			Background(ColorThumb).
-			Border(1, ColorBorder).
-			Center().
-			Children(func() {
-				ui.Box(c).Size(float32(4), float32(4)).Radius(999).Background(ColorTextFaint.Alpha(0.45))
-			})
-		ui.Spacer(c)
-		ui.Box(c).Size(float32(14), float32(14)).Shrink(0).Center().Children(func() {
-			ui.Box(c).Size(float32(6), float32(6)).Radius(999).Border(1.2, ColorTextFaint.Alpha(0.65))
+		if 1-clamped > 0.02 {
+			ui.Box(c).Absolute().Right(float32(4)).Top(float32(4)).
+				Size(float32(14), float32(14)).
+				Opacity(1 - clamped).
+				PassThrough().
+				Center().
+				Children(func() {
+					ui.Box(c).Size(float32(6), float32(6)).Radius(999).Border(1.2, ColorTextFaint.Alpha(0.65))
+				})
+		}
+		thumbLeft := float32(3) + p*float32(22)
+		thumb := ui.Box(c).
+			Absolute().Left(thumbLeft).Top(float32(3)).
+			Size(float32(16), float32(16)).
+			Radius(999).
+			PassThrough().
+			Center()
+		if state {
+			thumb = thumb.Background(ui.Hex("#FFFFFF"))
+		} else {
+			thumb = thumb.Background(ColorThumb).Border(1, ColorBorder)
+		}
+		dotCol := ColorTextFaint.Alpha(0.45)
+		if state {
+			dotCol = ColorBrand
+		}
+		thumb.Children(func() {
+			ui.Box(c).Size(float32(4), float32(4)).Radius(999).Background(dotCol)
 		})
 	})
 	if btn.Clicked() {

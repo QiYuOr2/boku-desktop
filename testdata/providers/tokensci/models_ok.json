@@ -1,0 +1,26 @@
+{
+  "username": "octocat",
+  "period": "all",
+  "dateRange": {
+    "start": "2025-11-10",
+    "end": "2026-12-28"
+  },
+  "updatedAt": "2026-12-28T12:00:00Z",
+  "models": [
+    {
+      "model": "claude-opus-4-6",
+      "tokens": 1350000000,
+      "cost": 540.5
+    },
+    {
+      "model": "gpt-5.4",
+      "tokens": 680000000,
+      "cost": 265.25
+    },
+    {
+      "model": "gemini-3.1-pro",
+      "tokens": 340000000,
+      "cost": 142.34
+    }
+  ]
+}

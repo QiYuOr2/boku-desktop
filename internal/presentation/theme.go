@@ -46,7 +46,7 @@ const (
 	RadiusField = 4.0
 
 	// HeightControl 是每个标准控件共用的高度：输入框、按钮与分段控件在同一行排成一行。
-	HeightControl = 36.0
+	HeightControl = 30.0
 	// SizeTile 保留给图标底块；通用 UI 图标本体 18px 置入 24×24 透明外框内。
 	SizeTile      = 32.0
 	IconBoxSize   = 24.0
@@ -70,8 +70,8 @@ const (
 	SizeSubtitleCompact = 12.0
 	SizeCardName        = 14.0
 	SizeFine            = 12.0
-	HeightCardControl   = 32.0
-	CardActionPad       = 12.0
+	HeightCardControl   = 26.0
+	CardActionPad       = 10.0
 
 	// 排版：标题 18px 加粗、正文与控件标签 14px、次要元信息 12px。
 	SizeTitle    = 18.0

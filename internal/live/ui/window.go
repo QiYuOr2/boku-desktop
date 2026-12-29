@@ -27,7 +27,9 @@ const (
 	captionSourceSize    float32 = 13
 	captionTargetSize    float32 = 16
 	captionStatusSize    float32 = 11
-	captionGroupGap      float32 = 8
+	captionGroupGap      float32 = 12
+	captionSentenceGap   float32 = 4
+	captionParagraphGap  float32 = 8
 	captionControlHeight float32 = 24
 	captionBodyGap       float32 = 6
 	captionSourceLines           = 3
@@ -183,10 +185,10 @@ func (s *State) caption(c *ui.Context, view live.View) {
 		captionLine(c, "日语会出现在这里", captionSourceSize, 0, subtitleFaint)
 		captionLine(c, "译文", captionTargetSize, 500, subtitleFaint)
 	} else {
-		source, target := captionSpans(view)
-		ui.RichText(c, source...).Wrap().Shrink(0)
+		source, target := captionPieces(view)
+		drawPieces(c, source)
 		if len(target) > 0 {
-			ui.RichText(c, target...).Wrap().Shrink(0)
+			drawPieces(c, target)
 		}
 	}
 	if status, ink := captionStatus(view); status != "" {
@@ -194,29 +196,60 @@ func (s *State) caption(c *ui.Context, view live.View) {
 	}
 }
 
-func captionSpans(view live.View) (source, target []ui.Span) {
-	appendText := func(spans []ui.Span, text string, size float32, weight int, ink ui.Color) []ui.Span {
+type captionPiece struct {
+	text   string
+	size   float32
+	weight int
+	ink    ui.Color
+	gap    float32
+}
+
+func captionPieces(view live.View) (source, target []captionPiece) {
+	add := func(pieces *[]captionPiece, text string, size float32, weight int, ink ui.Color, paragraph bool) {
 		text = strings.Join(strings.Fields(text), " ")
-		if len(spans) > 0 {
-			text = " " + text
+		if text == "" {
+			return
 		}
-		return append(spans, ui.Span{Text: text, Size: size, Weight: weight, Color: ink})
+		var gap float32
+		if len(*pieces) > 0 {
+			gap = captionSentenceGap
+			if paragraph {
+				gap = captionParagraphGap
+			}
+		}
+		*pieces = append(*pieces, captionPiece{text: text, size: size, weight: weight, ink: ink, gap: gap})
 	}
+	pendingParagraph := false
 	for i, line := range view.Lines {
+		if line.Paragraph {
+			pendingParagraph = true
+		}
 		current := view.Draft == "" && i == len(view.Lines)-1
 		sourceInk, targetInk := subtitleFaint, subtitleMuted
 		if current {
 			sourceInk, targetInk = subtitleMuted, subtitleInk
 		}
-		source = appendText(source, line.Source, captionSourceSize, 0, sourceInk)
+		add(&source, line.Source, captionSourceSize, 0, sourceInk, line.Paragraph)
 		if line.Target != "" {
-			target = appendText(target, line.Target, captionTargetSize, 500, targetInk)
+			add(&target, line.Target, captionTargetSize, 500, targetInk, pendingParagraph)
+			pendingParagraph = false
 		}
 	}
 	if view.Draft != "" {
-		source = appendText(source, view.Draft, captionSourceSize, 0, subtitleMuted)
+		add(&source, view.Draft, captionSourceSize, 0, subtitleMuted, view.DraftParagraph)
 	}
 	return source, target
+}
+
+func drawPieces(c *ui.Context, pieces []captionPiece) {
+	ui.Column(c).FillWidth().Gap(0).Children(func() {
+		for _, piece := range pieces {
+			if piece.gap > 0 {
+				ui.Box(c).FillWidth().Height(piece.gap).Shrink(0)
+			}
+			captionLine(c, piece.text, piece.size, piece.weight, piece.ink)
+		}
+	})
 }
 
 func captionLine(c *ui.Context, text string, size float32, weight int, ink ui.Color) {
@@ -234,8 +267,7 @@ func captionStatus(view live.View) (string, ui.Color) {
 	}
 }
 
-// 句界不额外换行。只用实际绘制的 span，在三条换行后的日语行内保留
-// 最新的完整句子对。
+// 在三行日文文本预算内保留最新的完整句子对；句间距与段间距另算，不把短句拼成一行。
 func visibleCaptions(c *ui.Context, view live.View) live.View {
 	width := float32(liveWidth) - captionPadLeft - captionPadRight - 2*captionBorder
 	budget := float32(liveMaxHeight) - captionPadTop - captionPadBottom - 2*captionBorder - captionControlHeight - captionBodyGap
@@ -248,14 +280,14 @@ func visibleCaptions(c *ui.Context, view live.View) live.View {
 	for i := len(view.Lines) - 1; i >= 0; i-- {
 		candidate := view
 		candidate.Lines = view.Lines[i:]
-		source, target := captionSpans(candidate)
-		_, sourceHeight := c.MeasureText(width, source...)
-		height := sourceHeight
+		source, target := captionPieces(candidate)
+		sourceText, sourceTotal := piecesHeight(c, width, source)
+		height := sourceTotal
 		if len(target) > 0 {
-			_, targetHeight := c.MeasureText(width, target...)
-			height += targetHeight + captionGroupGap
+			_, targetTotal := piecesHeight(c, width, target)
+			height += targetTotal + captionGroupGap
 		}
-		if sourceHeight > sourceLineHeight*captionSourceLines || height > budget {
+		if sourceText > sourceLineHeight*captionSourceLines || height > budget {
 			// 过长的当前句整句保留，只有更早的句子退出。
 			if i == len(view.Lines)-1 && view.Draft == "" {
 				start = i
@@ -266,6 +298,16 @@ func visibleCaptions(c *ui.Context, view live.View) live.View {
 	}
 	view.Lines = view.Lines[start:]
 	return view
+}
+
+func piecesHeight(c *ui.Context, width float32, pieces []captionPiece) (text, total float32) {
+	for _, piece := range pieces {
+		total += piece.gap
+		_, height := c.MeasureText(width, ui.Span{Text: piece.text, Size: piece.size, Weight: piece.weight})
+		text += height
+		total += height
+	}
+	return text, total
 }
 
 func subtitleChrome(opacity int) (ui.Color, ui.Color) {

@@ -51,7 +51,7 @@ var settingsTabs = []settingsTabDef{
 
 func settingsTabForSection(kind settingsSectionKind) settingsTabKind {
 	switch kind {
-	case sectionAPIKey, sectionCloudSync, sectionAnime, sectionBilibili:
+	case sectionAPIKey, sectionCloudSync, sectionTokensCI, sectionAnime, sectionBilibili:
 		return settingsTabSources
 	case sectionTranslate, sectionLive:
 		return settingsTabTranslate
@@ -81,6 +81,7 @@ const (
 	sectionAbout
 	sectionLive
 	sectionCloudSync
+	sectionTokensCI
 )
 
 // settingsPage 是一个设置分区及其侧栏入口。
@@ -109,6 +110,9 @@ func (s *State) settingsPages() []*settingsPage {
 	if s.flashUI != nil {
 		pages = append(pages, &settingsPage{kind: sectionFlash, name: "便签", mark: s.flashMark, build: s.flashSection})
 	}
+	if s.tokensciUI != nil {
+		pages = append(pages, &settingsPage{kind: sectionTokensCI, name: "Tokens", mark: s.tokensciMark, build: s.tokensciSection})
+	}
 	return append(pages,
 		&settingsPage{kind: sectionAnime, name: "动画", mark: s.tvMark, build: s.animeSection},
 		&settingsPage{kind: sectionBilibili, name: "B站", mark: s.bilibiliMark, build: s.bilibiliSection},
@@ -124,6 +128,12 @@ func (s *State) bilibiliSection(c *ui.Context, head *ui.Handle) {
 
 func (s *State) animeSection(c *ui.Context, head *ui.Handle) {
 	s.animeUI.SettingsView(c, head, s.readingDesign(s.tvMark))
+}
+
+func (s *State) tokensciSection(c *ui.Context, head *ui.Handle) {
+	if s.tokensciUI != nil {
+		s.tokensciUI.SettingsView(c, head, s.tokensciMark)
+	}
 }
 
 // RefreshAutostart 让偏好设置区向平台重读一次开机自启状态。
@@ -160,21 +170,26 @@ func (s *State) settingsPageView(c *ui.Context) {
 						s.windowCaptionControls(c, false)
 					})
 			}
-			c.Key(fmt.Sprintf("settings-pane-%d", active.kind))
-			body := ui.Scroll(c).FillWidth().Grow(1).TrackScroll(&s.settingsScroll)
-			body.Children(func() {
-				topPad := float32(18)
-				if s.usesCustomTitleBar() {
-					topPad = 6
-				}
-				ui.Column(c).
-					FillWidth().
-					MaxWidth(float32(760)).
-					Padding(topPad, float32(12), float32(36), float32(12)).
-					Children(func() {
-						var head ui.Handle
-						active.build(c, &head)
-					})
+			ui.Box(c).FillWidth().Grow(1).Clip().Children(func() {
+				body := ui.Scroll(c).
+					Key(fmt.Sprintf("settings-pane-%d", active.kind)).
+					Fill().
+					TrackScroll(&s.settingsScroll).
+					Transition(presentation.DirectionalPageTransition(s.settingsSectionDir, true))
+				body.Children(func() {
+					topPad := float32(18)
+					if s.usesCustomTitleBar() {
+						topPad = 6
+					}
+					ui.Column(c).
+						FillWidth().
+						MaxWidth(float32(760)).
+						Padding(topPad, float32(12), float32(36), float32(12)).
+						Children(func() {
+							var head ui.Handle
+							active.build(c, &head)
+						})
+				})
 			})
 		})
 	})
@@ -195,7 +210,7 @@ type settingsNavGroup struct {
 }
 
 var settingsNavGroups = []settingsNavGroup{
-	{label: "数据源", kinds: []settingsSectionKind{sectionAPIKey, sectionCloudSync, sectionAnime, sectionBilibili}},
+	{label: "数据源", kinds: []settingsSectionKind{sectionAPIKey, sectionCloudSync, sectionTokensCI, sectionAnime, sectionBilibili}},
 	{label: "翻译", kinds: []settingsSectionKind{sectionTranslate, sectionLive}},
 	{label: "工具", kinds: []settingsSectionKind{sectionClipboard, sectionDiary, sectionFlash}},
 	{label: "应用", kinds: []settingsSectionKind{sectionQuickLayout, sectionGeneral, sectionAbout}},
@@ -265,6 +280,8 @@ func (s *State) settingsSidebar(c *ui.Context, pages []*settingsPage, active set
 		})
 }
 
+type settingsNavIndicatorMatch struct{}
+
 func (s *State) settingsNavItem(c *ui.Context, page *settingsPage, selected bool) bool {
 	c.Key("settings-nav-" + page.name)
 	btn := ui.ButtonBase(c).
@@ -286,7 +303,6 @@ func (s *State) settingsNavItem(c *ui.Context, page *settingsPage, selected bool
 	weight := 500
 	switch {
 	case selected:
-		btn = presentation.ControlElevation(btn.Background(presentation.ColorSurface).Border(1, presentation.ColorBorder))
 		ink = presentation.ColorText
 		iconInk = presentation.ColorBrand
 		weight = 600
@@ -298,7 +314,33 @@ func (s *State) settingsNavItem(c *ui.Context, page *settingsPage, selected bool
 		ink = presentation.ColorText
 		iconInk = presentation.ColorTextMuted
 	}
+	btn = presentation.ApplyCardPressFeedback(btn)
 	btn.Children(func() {
+		if selected {
+			presentation.ControlElevation(ui.Row(c).
+				Key("settings-nav-active").
+				Absolute().Fill().
+				Padding(0, float32(10)).
+				Radius(float32(5)).
+				Background(presentation.ColorSurface).
+				Border(1, presentation.ColorBorder).
+				AlignItems(ui.Center).
+				Justify(ui.Start).
+				Gap(float32(8)).
+				PassThrough().
+				Transition(presentation.IndicatorMatchTransition(settingsNavIndicatorMatch{}))).
+				Children(func() {
+					if page.mark != nil {
+						presentation.AnimatedIcon(c, page.mark, float32(14), iconInk, btn.Hovered() || btn.Focused(), settingsSectionIconMotion(page.kind))
+					}
+					ui.Text(c, page.name).
+						FontSize(float32(13)).
+						FontWeight(weight).
+						TextColor(ink).
+						SingleLine()
+				})
+			return
+		}
 		if page.mark != nil {
 			presentation.AnimatedIcon(c, page.mark, float32(14), iconInk, btn.Hovered() || btn.Focused(), settingsSectionIconMotion(page.kind))
 		}
@@ -326,6 +368,11 @@ func (s *State) selectSettingsSection(kind settingsSectionKind) {
 	if s.settingsSection == kind {
 		return
 	}
+	if settingsSectionOrder(kind) < settingsSectionOrder(s.settingsSection) {
+		s.settingsSectionDir = -1
+	} else {
+		s.settingsSectionDir = 1
+	}
 	s.settingsSection = kind
 	s.settingsTab = settingsTabForSection(kind)
 	if kind == sectionBilibili {
@@ -336,6 +383,19 @@ func (s *State) selectSettingsSection(kind settingsSectionKind) {
 	s.settingsWaitLayout = false
 	s.settingsScroll.ScrollTo(0, 0, ui.Animation{})
 	s.Refresh()
+}
+
+func settingsSectionOrder(kind settingsSectionKind) int {
+	order := 0
+	for _, group := range settingsNavGroups {
+		for _, k := range group.kinds {
+			if k == kind {
+				return order
+			}
+			order++
+		}
+	}
+	return order
 }
 
 func (s *State) settingsPagesForTab(tab settingsTabKind) []*settingsPage {
@@ -639,13 +699,15 @@ func (s *State) generalSection(c *ui.Context, head *ui.Handle) {
 	})
 }
 
-// aboutSection 是应用本身：版本、构建环境、文件位置，以及检查是否有更新的按钮。
+// aboutSection 是应用本身：软件更新内嵌面板、版本、构建环境与文件位置。
 func (s *State) aboutSection(c *ui.Context, head *ui.Handle) {
 	presentation.Inset(c, func() {
 		presentation.Stacked(c, presentation.GroupGap, func() {
 			presentation.SectionHead(c, head, s.infoMark, presentation.ColorTextMuted, "关于", "")
 
-			presentation.SettingsPanel(c, func() {
+			s.updateSectionView(c)
+
+			presentation.SettingsGroup(c, "版本信息", func() {
 				presentation.SettingsKVRow(c, "版本", s.versionLine(), true)
 				presentation.SettingsDivider(c)
 				presentation.SettingsKVRow(c, "平台", runtime.GOOS+" / "+runtime.GOARCH, true)
@@ -659,7 +721,6 @@ func (s *State) aboutSection(c *ui.Context, head *ui.Handle) {
 						if button := presentation.DesignButton(c, "复制版本信息", presentation.ButtonSecondary); button.Clicked() {
 							s.copyVersionInfo()
 						}
-						s.updateCheckButton(c)
 						ui.Spacer(c)
 					})
 				})

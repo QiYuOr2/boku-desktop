@@ -5,8 +5,10 @@ import (
 	"boku/internal/presentation"
 	"context"
 	"errors"
-	"github.com/egoist/mygo/ui"
 	"log/slog"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // 同一版本通知复用固定 ID，避免重复。
@@ -101,117 +103,174 @@ func (s *State) NoteReadyUpdate(state domain.UpdateState) {
 // 通知。它不会与真实版本冲突：版本经 updateVersion 处理，会裁剪且不会生成此值。
 const updateNotifiedWithoutVersion = "\x00"
 
-// UpdateCheckButton 绘制关于框的常驻操作：按需检查，让用户无需等应用自行发起
-// 的下一次检查即可再次询问。
-func (s *State) UpdateCheckButton(c *ui.Context) {
-	if s.updates == nil {
-		return
-	}
-	if button := presentation.DesignButton(c, "检查更新", presentation.ButtonSecondary); button.Clicked() {
-		s.OpenUpdateCheckDialog()
-	}
-}
-
-// OpenUpdateCheckDialog 先打开对话框再请求检查。Check 本身保持异步：按钮回调
-// 在主线程，而对话框在后续帧读取服务状态。
-func (s *State) OpenUpdateCheckDialog() {
-	if s.updates == nil {
-		return
-	}
-	s.updateCheckDialog = true
-	s.StartUpdateCheck()
-}
-
-// DialogInfo 是显式检查对话框里的纯展示摘要。把文案移出视图，使版本映射可测试，
-// 而无需测像素或 MyGo 窗口。
-type DialogInfo struct {
+// PanelInfo 是设置页「软件更新」内嵌面板的纯展示摘要。把文案移出视图，使状态与版本映射
+// 可直接单元测试，而不依赖像素或窗口。
+type PanelInfo struct {
+	Current string
 	Latest  string
 	Status  string
+	Notes   string
 	Loading bool
+	Percent int
+	HasPct  bool
 }
 
-func DialogState(state domain.UpdateState, current string) DialogInfo {
-	current = updateVersion(current)
-	if current == "" {
-		current = "dev"
-	}
+func PanelState(state domain.UpdateState, current string) PanelInfo {
+	cur := updateVersionOrDev(current)
 	version := updateVersion(state.Version)
+	notes := strings.TrimSpace(state.Notes)
 	switch state.Status {
 	case domain.UpdateChecking:
-		return DialogInfo{Latest: "正在获取", Status: "正在获取最新版本…", Loading: true}
+		return PanelInfo{Current: cur, Latest: "正在获取", Status: "正在获取最新版本…", Loading: true}
 	case domain.UpdateDownloading:
 		if version == "" {
 			version = "正在准备"
 		}
-		return DialogInfo{Latest: version, Status: downloadingLine(state), Loading: true}
+		pct, hasPct := state.Percent()
+		return PanelInfo{
+			Current: cur,
+			Latest:  version,
+			Status:  downloadingLine(state),
+			Loading: true,
+			Percent: pct,
+			HasPct:  hasPct,
+		}
 	case domain.UpdateUpToDate:
-		return DialogInfo{Latest: current, Status: "已是最新版本"}
+		return PanelInfo{Current: cur, Latest: cur, Status: "已是最新版本"}
 	case domain.UpdateReady:
 		if version == "" {
 			version = "已找到新版本"
 		}
-		return DialogInfo{Latest: version, Status: "新版本已准备就绪"}
+		return PanelInfo{Current: cur, Latest: version, Status: "新版本已准备就绪", Notes: notes}
 	case domain.UpdateFailed:
+		status := "检查更新失败"
 		if state.Detail != "" {
-			return DialogInfo{Latest: "未能获取", Status: "检查更新失败：" + state.Detail}
+			status = "检查更新失败：" + state.Detail
 		}
-		return DialogInfo{Latest: "未能获取", Status: "检查更新失败"}
+		return PanelInfo{Current: cur, Latest: "未能获取", Status: status}
 	case domain.UpdateUnsupported:
-		return DialogInfo{Latest: "不可用", Status: "当前构建不支持自动更新"}
+		return PanelInfo{Current: cur, Latest: "不可用", Status: "当前构建不支持自动更新"}
 	default:
-		return DialogInfo{Latest: "尚未获取", Status: "等待检查更新"}
+		return PanelInfo{Current: cur, Latest: "尚未获取", Status: "等待检查更新"}
 	}
 }
 
-// UpdateCheckDialogView 绘制关于区「检查更新」按钮打开的对话框。它与 updateRow
-// 有意分开：行是被动状态，用于定时检查；而此对话框是对用户刚发起请求的回应。
-func (s *State) UpdateCheckDialogView(c *ui.Context) {
-	ui.Modal(c, &s.updateCheckDialog, func() {
-		state := s.UpdateState()
-		info := DialogState(state, s.version)
-		ui.Column(c).Width(float32(340)).Gap(float32(12)).Children(func() {
-			ui.Text(c, "检查更新").FontSize(presentation.SizeTitle).FontWeight(600).TextColor(presentation.ColorText)
-			ui.Column(c).FillWidth().
-				Background(presentation.ColorField).
-				Border(1, presentation.ColorBorder).
-				Radius(presentation.RadiusField).
-				Padding(float32(10)).
-				Gap(float32(8)).
-				Children(func() {
-					updateDialogVersionLine(c, "最新版本", info.Latest)
-					updateDialogVersionLine(c, "当前版本", updateVersionOrDev(s.version))
+// UpdateSectionView 将自动更新与手动检查直接内嵌在设置 →「关于」页中，不使用弹窗。
+func (s *State) UpdateSectionView(c *ui.Context) {
+	if s.updates == nil {
+		return
+	}
+	state := s.UpdateState()
+	info := PanelState(state, s.version)
+
+	presentation.SettingsGroup(c, "软件更新", func() {
+		presentation.SettingsRow(c, func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(presentation.GroupGap).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(float32(4)).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(float32(6)).Children(func() {
+						if info.Loading {
+							ui.Spinner(c)
+						} else {
+							presentation.InstrumentDot(c, updateStatusDot(state.Status))
+						}
+						ui.Text(c, info.Status).
+							FontSize(presentation.SizeBody).
+							FontWeight(500).
+							TextColor(updateStatusInk(state.Status)).
+							Wrap()
+					})
+					ui.Row(c).AlignItems(ui.Center).Gap(float32(12)).Children(func() {
+						ui.Text(c, "当前 "+info.Current).
+							FontSize(presentation.SizeSmall).
+							Font(presentation.MonoFontFamily).
+							TextColor(presentation.ColorTextMuted).
+							SingleLine()
+						ui.Text(c, "最新 "+info.Latest).
+							FontSize(presentation.SizeSmall).
+							Font(presentation.MonoFontFamily).
+							TextColor(presentation.ColorTextMuted).
+							SingleLine()
+					})
 				})
-			ui.Row(c).AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-				if info.Loading {
-					ui.Spinner(c)
-				}
-				ui.Text(c, info.Status).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextBody).Wrap()
-			})
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(float32(8)).Children(func() {
-				if state.Status == domain.UpdateReady {
-					if button := presentation.DesignButton(c, "重启并更新", presentation.ButtonPrimary); button.Clicked() {
-						s.InstallUpdate()
+
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(presentation.FieldGap).Children(func() {
+					switch state.Status {
+					case domain.UpdateReady:
+						if button := presentation.DesignButton(c, "重启并更新", presentation.ButtonPrimary); button.Clicked() {
+							s.InstallUpdate()
+						}
+					case domain.UpdateFailed:
+						if button := presentation.DesignButton(c, "重试", presentation.ButtonSecondary); button.Clicked() {
+							s.StartUpdateCheck()
+						}
+					case domain.UpdateChecking:
+						presentation.DesignButton(c, "检查中…", presentation.ButtonSecondary).Disabled(true)
+					case domain.UpdateDownloading:
+						presentation.DesignButton(c, "下载中…", presentation.ButtonSecondary).Disabled(true)
+					case domain.UpdateUnsupported:
+						// 不支持自更新的构建不展示无效操作按钮。
+					default:
+						if button := presentation.DesignButton(c, "检查更新", presentation.ButtonSecondary); button.Clicked() {
+							s.StartUpdateCheck()
+						}
 					}
-				}
-				if state.Status == domain.UpdateFailed {
-					if button := presentation.DesignButton(c, "重试", presentation.ButtonSecondary); button.Clicked() {
-						s.StartUpdateCheck()
-					}
-				}
-				if button := presentation.DesignButton(c, "关闭", presentation.ButtonSecondary); button.Clicked() {
-					s.updateCheckDialog = false
-				}
+				})
 			})
+
+			if state.Status == domain.UpdateDownloading && info.HasPct {
+				ui.Column(c).Key("update-progress").FillWidth().Padding(float32(4), 0, 0, 0).Transition(presentation.RevealTransition()).Children(func() {
+					presentation.ProgressBar(c, int64(info.Percent), presentation.ColorBrand, info.Status, "下载进度")
+				})
+			}
 		})
+
+		if state.Status == domain.UpdateReady && info.Notes != "" {
+			ui.Column(c).Key("update-notes-block").FillWidth().Transition(presentation.RevealTransition()).Children(func() {
+				presentation.SettingsDivider(c)
+				presentation.SettingsRowCompact(c, func() {
+					ui.Column(c).FillWidth().Gap(float32(4)).Children(func() {
+						ui.Text(c, "更新说明").
+							FontSize(presentation.SizeSmall).
+							FontWeight(600).
+							TextColor(presentation.ColorTextMuted).
+							SingleLine()
+						ui.Text(c, info.Notes).
+							FontSize(presentation.SizeSmall).
+							TextColor(presentation.ColorTextBody).
+							Wrap().
+							LineHeight(1.5)
+					})
+				})
+			})
+		}
+
+		if state.Status != domain.UpdateUnsupported {
+			presentation.SettingsDivider(c)
+			presentation.SettingsKVRow(c, "自动检查", "启动 1 分钟后首次检查，之后每 24 小时自动检查", false)
+		}
 	})
 }
 
-func updateDialogVersionLine(c *ui.Context, label, version string) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(8)).Children(func() {
-		ui.Text(c, label).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted)
-		ui.Spacer(c)
-		ui.Text(c, version).FontSize(presentation.SizeSmall).Font("monospace").TextColor(presentation.ColorText).SingleLine()
-	})
+func updateStatusDot(status domain.UpdateStatus) ui.Color {
+	switch status {
+	case domain.UpdateUpToDate:
+		return presentation.ColorSuccess
+	case domain.UpdateReady, domain.UpdateChecking, domain.UpdateDownloading:
+		return presentation.ColorBrand
+	case domain.UpdateFailed:
+		return presentation.ColorDanger
+	default:
+		return presentation.ColorTextFaint
+	}
+}
+
+func updateStatusInk(status domain.UpdateStatus) ui.Color {
+	switch status {
+	case domain.UpdateFailed:
+		return presentation.ColorDanger
+	default:
+		return presentation.ColorText
+	}
 }
 
 func updateVersionOrDev(version string) string {

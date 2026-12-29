@@ -285,13 +285,14 @@ func (s *State) syncDevicesPanel(c *ui.Context, ownDeviceID string) {
 						name += "（本机）"
 					}
 					ui.Text(c, name).FontSize(presentation.SizeCardName).FontWeight(500).TextColor(presentation.ColorText).SingleLine()
-					sub := platformLabel(d.Platform)
-					if d.RevokedAt != nil {
-						sub += " · 已撤销"
-					} else if d.LastSeenAt != nil {
-						sub += " · 最近同步 " + d.LastSeenAt.Local().Format("01-02 15:04")
-					}
-					ui.Text(c, sub).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted).SingleLine()
+					ui.Row(c).AlignItems(ui.Center).Gap(float32(10)).Children(func() {
+						ui.Text(c, platformLabel(d.Platform)).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted).SingleLine()
+						if d.RevokedAt != nil {
+							ui.Text(c, "已撤销").FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted).SingleLine()
+						} else if d.LastSeenAt != nil {
+							ui.Text(c, "最近同步 "+d.LastSeenAt.Local().Format("01-02 15:04")).FontSize(presentation.SizeSmall).TextColor(presentation.ColorTextMuted).SingleLine()
+						}
+					})
 				})
 				if d.RevokedAt == nil {
 					label := "撤销"
@@ -322,15 +323,14 @@ func (s *State) syncConflictsPanel(c *ui.Context) {
 			c.Key(item.EntityID)
 			it := item
 			presentation.SettingsRow(c, func() {
-				titleLine := it.LocalTitle
-				if it.DiaryDate != "" {
-					if titleLine != "" {
-						titleLine = it.DiaryDate + " · " + titleLine
-					} else {
-						titleLine = it.DiaryDate
+				ui.Row(c).AlignItems(ui.Center).Gap(float32(10)).Children(func() {
+					if it.DiaryDate != "" {
+						ui.Text(c, it.DiaryDate).FontSize(presentation.SizeCardName).FontWeight(600).Font(presentation.MonoFontFamily).TextColor(presentation.ColorWarning).SingleLine().Shrink(0)
 					}
-				}
-				ui.Text(c, titleLine).FontSize(presentation.SizeCardName).FontWeight(600).TextColor(presentation.ColorWarning).SingleLine()
+					if it.LocalTitle != "" {
+						ui.Text(c, it.LocalTitle).FontSize(presentation.SizeCardName).FontWeight(600).TextColor(presentation.ColorWarning).SingleLine().Grow(1).MinWidth(0)
+					}
+				})
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(presentation.FieldGap).Children(func() {
 					cloudLabel := "保留云端"
 					cloudTone := presentation.ButtonSecondary

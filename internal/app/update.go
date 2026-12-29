@@ -10,7 +10,7 @@ import (
 	updateui "boku/internal/update/ui"
 )
 
-// 本文件是表现为层所见的更新检查：检查对话框、更新就绪时托盘菜单多出的一行，
+// 本文件是表现为层所见的更新检查：关于页内嵌更新面板、更新就绪时托盘菜单多出的一行，
 // 以及应用不在屏幕上时告知就绪的通知。
 //
 // 表现为层只知道下面这个接口，别的一概不知。是否有更新、叫什么、如何下载、如何签名，
@@ -88,14 +88,9 @@ func (s *State) noteReadyUpdate(state domain.UpdateState) {
 		s.updateUI.NoteReadyUpdate(state)
 	}
 }
-func (s *State) updateCheckButton(c *ui.Context) {
+func (s *State) updateSectionView(c *ui.Context) {
 	if s.updateUI != nil {
-		s.updateUI.UpdateCheckButton(c)
-	}
-}
-func (s *State) updateCheckDialogView(c *ui.Context) {
-	if s.updateUI != nil {
-		s.updateUI.UpdateCheckDialogView(c)
+		s.updateUI.UpdateSectionView(c)
 	}
 }
 func updateMenuLabel(state domain.UpdateState) (string, bool) { return updateui.MenuLabel(state) }

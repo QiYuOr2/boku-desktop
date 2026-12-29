@@ -22,7 +22,7 @@ const (
 	// sessionSettings 以会话级临时配置禁掉付费 Google One AI credits（agy 文档保证 --settings 永不落盘）。
 	sessionSettings = `{"useG1Credits":false}`
 
-	cliTimeout      = 15 * time.Second
+	cliTimeout      = 25 * time.Second
 	maxStdoutBytes  = 128 * 1024
 	maxStderrBytes  = 4 * 1024
 	defaultCooldown = time.Duration(MinRefreshSeconds) * time.Second
@@ -136,6 +136,16 @@ func (p *Provider) ResetCooldown() {
 	p.mu.Lock()
 	p.hasCached = false
 	p.cachedAt = time.Time{}
+	p.backoffDelay = 0
+	p.backoffUntil = time.Time{}
+	p.backoffErr = nil
+	p.mu.Unlock()
+}
+
+// ResetFailureBackoff 仅清除失败退避而保留成功冷却：用于用户手动点「刷新全部」时
+// 从网络瞬断或临时鉴权失败中立即恢复，同时维持成功结果的 5 分钟冷却保护。
+func (p *Provider) ResetFailureBackoff() {
+	p.mu.Lock()
 	p.backoffDelay = 0
 	p.backoffUntil = time.Time{}
 	p.backoffErr = nil
